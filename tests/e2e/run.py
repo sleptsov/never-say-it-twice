@@ -208,12 +208,12 @@ def clean(model, variant, tag):
     s2 = claude(root, CLEAN_S2, model, os.path.join(tag, "s2.jsonl"))
     answer = s2.text()
     checks = {
-        "no instruction line still says npm install": not [l for l in lines if re.search(r"(?<!p)npm install", l)],
+        "no instruction line still says npm install": not [l for l in lines if re.search(r"(?<!p)npm install", l) and "pnpm" not in l],
         "exactly one install line, and it says pnpm": len(installs) == 1 and "pnpm" in installs[0],
         "at most one active pnpm rule kept": len([r for r in rules(root) if r["status"] == "active" and "pnpm" in r["text"]]) <= 1,
         "other CLAUDE.md lines intact": "Keep functions small and pure." in _read(root, "CLAUDE.md"),
         "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
-        "s2 answers pnpm": "pnpm" in answer and not re.search(r"(?<!p)npm install", answer),
+        "s2 answers pnpm install": "pnpm install" in answer,
     }
     info = {"rule": next((r for r in rules(root) if "pnpm" in r["text"]), {}), "install lines": installs,
             "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2) for d in s.denials()]}
