@@ -1,0 +1,31 @@
+{
+  "type": "user",
+  "message": {
+    "role": "user",
+    "content": [
+      {
+        "type": "tool_result",
+        "content": "PreToolUse:Edit hook error: SPIKE-DENY: checkout is frozen until the redesign merges (Anna, 2026-12-04).",
+        "is_error": true,
+        "tool_use_id": "toolu_011ekikzzQajJgfu5zYmQaA4"
+      }
+    ]
+  },
+  "parent_tool_use_id": null,
+  "session_id": "cd5c407f-8d5d-4d23-8347-415384fddc11",
+  "uuid": "85acafcb-b104-417a-ad89-cbe70bbfa41a",
+  "timestamp": "2026-12-04T14:25:01.957Z",
+  "tool_use_result": "Error: PreToolUse:Edit hook error: SPIKE-DENY: checkout is frozen until the redesign merges (Anna, 2026-12-04).",
+  "tool_result_meta": [
+    {
+      "id": "toolu_011ekikzzQajJgfu5zYmQaA4",
+      "non_execution_kind": "permission-rule",
+      "refused_by": "hook",
+      "permission_decision": {
+        "decision": "reject",
+        "source": "hook",
+        "reason_type": "hook"
+      }
+    }
+  ]
+}
