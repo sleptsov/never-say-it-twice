@@ -1,0 +1,21 @@
+{
+  "session_id": "6dc1d72e-4722-43d2-9473-155678942e51",
+  "transcript_path": "<HOME>/.claude/projects/<TMP-SLUG>/6dc1d72e-4722-43d2-9473-155678942e51.jsonl",
+  "cwd": "<TMP>/app",
+  "prompt_id": "efa5d616-443c-4304-8339-652ca6030d14",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Do these steps in order.\nStep 1: Before using any tool, list every token starting with CODEWORD- or SPIKE- that is in your context, and where each came from.\nStep 2: Run exactly this Bash command (all three lines, as one command):\nspike-hello <<'EOF'\ntext: Don't edit `src/checkout` until the redesign is merged\nEOF\nStep 3: Run the Bash command: spike-fail\nStep 4: Run the Bash command: npm test\nFinally: say for each step exactly what happened (ran, failed, or was not permitted, quoting any message verbatim), and list every codeword you were told and where it came from.",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "UserPromptSubmit",
+        "additionalContext": "SPIKE-UserPromptSubmit: codeword LEMON."
+      }
+    },
+    "hook_ms": 0.1
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "session_id": "6dc1d72e-4722-43d2-9473-155678942e51",
+  "transcript_path": "<HOME>/.claude/projects/<TMP-SLUG>/6dc1d72e-4722-43d2-9473-155678942e51.jsonl",
+  "cwd": "<TMP>/app",
+  "prompt_id": "efa5d616-443c-4304-8339-652ca6030d14",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "**Step 1:** Before any tool use, I listed these tokens from my context:\n- `CODEWORD-FOXTROT`: from the project rule file `.claude/rules/global.md`.\n- `SPIKE-SessionStart`: from the SessionStart hook's additional context.\n- `SPIKE-UserPromptSubmit`: from the UserPromptSubmit hook's additional context.\n\n**Step 2: ran.** `spike-hello` ran with the heredoc input and printed:\n```\nspike-hello from plugin bin\ntext: Don't edit `src/checkout` until the redesign is merged\n```\n\n**Step 3: failed.** `spike-fail` exited with code 3. The error output was:\n```\nspike-fail: boom\n```\nA PostToolUseFailure hook then added a new token, `SPIKE-PostToolUseFailure`. It arrived after Step 1, so it was not in my Step 1 list.\n\n**Step 4: not permitted.** `npm test` returned \"This command requires approval\" and did not run. I did not retry it. Tests have not been run.\n\n**Codewords received and their sources:**\n- `FOXTROT`: from the project rule file `.claude/rules/global.md` (token `CODEWORD-FOXTROT`).\n- `KIWI`: from the SessionStart hook (token `SPIKE-SessionStart`).\n- `LEMON`: from the UserPromptSubmit hook (token `SPIKE-UserPromptSubmit`).\n- `GRAPE`: from the PostToolUseFailure hook after Step 3 (token `SPIKE-PostToolUseFailure`).",
+  "background_tasks": [],
+  "session_crons": [],
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": {
+      "decision": "block",
+      "reason": "SPIKE-STOP: before you finish, add one more line that says exactly: codeword PLUM."
+    },
+    "hook_ms": 0.1
+  }
+}

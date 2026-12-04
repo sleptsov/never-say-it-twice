@@ -1,0 +1,32 @@
+{
+  "session_id": "6dc1d72e-4722-43d2-9473-155678942e51",
+  "transcript_path": "<HOME>/.claude/projects/<TMP-SLUG>/6dc1d72e-4722-43d2-9473-155678942e51.jsonl",
+  "cwd": "<TMP>/app",
+  "prompt_id": "efa5d616-443c-4304-8339-652ca6030d14",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "spike-fail",
+    "description": "Run spike-fail command"
+  },
+  "tool_use_id": "toolu_016Z9DKiAUNVJ3NhpqnpT8bo",
+  "error": "Exit code 3\nspike-fail: boom",
+  "is_interrupt": false,
+  "duration_ms": 341,
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PostToolUseFailure",
+        "additionalContext": "SPIKE-PostToolUseFailure: codeword GRAPE."
+      }
+    },
+    "hook_ms": 0.1
+  }
+}

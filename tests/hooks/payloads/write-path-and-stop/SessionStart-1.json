@@ -1,0 +1,19 @@
+{
+  "session_id": "6dc1d72e-4722-43d2-9473-155678942e51",
+  "transcript_path": "<HOME>/.claude/projects/<TMP-SLUG>/6dc1d72e-4722-43d2-9473-155678942e51.jsonl",
+  "cwd": "<TMP>/app",
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "additionalContext": "SPIKE-SessionStart: codeword KIWI."
+      }
+    },
+    "hook_ms": 0.1
+  }
+}

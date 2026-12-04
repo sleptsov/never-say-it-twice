@@ -51,3 +51,16 @@ Run from a copy in this build session's scratchpad (`/private/tmp/claude-501/...
 2. **Scenario temp folder, and eval:** `mktemp -d` works, the build session's scratchpad doesn't (see "Surprise" above). `claude plugin eval` did not deliver CLAUDE.md in its sandbox, so testing layer 4 can't lean on it until that's fixed.
 3. **Rules files act only after the first touch.** They fit "bring the rule up there" (job 3), but they can't warn before the first Write into a scoped folder. The PreToolUse backup in the draft is needed, not optional.
 4. **Learning from failures:** the draft says "PostToolUse/Failure on Bash: non-zero exit". In practice, failures arrive *only* as PostToolUseFailure, with the exit code inside the `error` string, and PostToolUse carries no exit code. The mechanism holds, but the event wiring has to follow this.
+
+## Checked during the plan review (2026-12-04)
+
+One more headless run: haiku, the try-plugin flags, a `mktemp -d` copy of the fixture, and **no `--allowedTools`**. Payloads are in `tests/hooks/payloads/write-path-and-stop/`; `tool-results.json` there holds the tool results taken from the stream.
+
+- **SessionStart, UserPromptSubmit and PostToolUseFailure can all add context.** The shape is the same as for PreToolUse: `{"hookSpecificOutput": {"hookEventName": "<event>", "additionalContext": "..."}}`. Claude quoted all three codewords and named the right hook for each.
+- **A Stop hook can make Claude continue.** After `{"decision": "block", "reason": "..."}` Claude wrote one more message that did what the reason asked. The second Stop payload has `stop_hook_active: true` (`Stop-2.json`), which is how a hook avoids a loop. Stop payloads also carry `last_assistant_message`.
+  ⚠ In a headless run, `result` then holds only the message written after the block ("codeword PLUM"), not the real answer. Tests must read the whole stream.
+- **A PreToolUse hook can approve a command, so no permission prompt is needed.** The shape: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "..."}}`. With nothing pre-approved, the two `spike-*` commands ran. `npm test`, which the hook did not approve, came back as "This command requires approval" and is listed in `permission_denials`.
+- **A quoted heredoc passes free text to a `bin/` command intact.** `spike-hello <<'EOF'` followed by a line with an apostrophe and backticks arrived unchanged on stdin.
+- **A rules file with no `paths:` loads at session start** under the try-plugin flags (`.claude/rules/global.md`, `load_reason: "session_start"` in `InstructionsLoaded-1.json`).
+- **Payload fields**, from the Phase 0 captures: UserPromptSubmit has `prompt`; SessionStart has `source` (`"startup"`); Stop has `stop_hook_active` and `last_assistant_message`.
+- **Not isolated:** two files load at session start (`CLAUDE.md` and the rules file), but only one InstructionsLoaded payload was saved. The likely cause is that two hook processes ran at the same moment and the logger gave both the same file name. Treat hooks as able to run in parallel: the plugin must write its files atomically.

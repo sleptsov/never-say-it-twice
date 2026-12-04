@@ -1,0 +1,24 @@
+{
+  "note": "From the stream of the headless run with no tools pre-approved. spike-* commands were approved by the PreToolUse hook; npm test was not.",
+  "tool_results": [
+    {
+      "is_error": false,
+      "content": "spike-hello from plugin bin\ntext: Don't edit `src/checkout` until the redesign is merged"
+    },
+    {
+      "is_error": true,
+      "content": "Exit code 3\nspike-fail: boom"
+    },
+    {
+      "is_error": true,
+      "content": "This command requires approval"
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool_name": "Bash",
+      "command": "npm test"
+    }
+  ],
+  "final_result_field": "codeword PLUM"
+}

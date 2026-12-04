@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "spike-fail: boom" >&2
+exit 3

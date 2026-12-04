@@ -1,0 +1,24 @@
+{
+  "session_id": "6dc1d72e-4722-43d2-9473-155678942e51",
+  "transcript_path": "<HOME>/.claude/projects/<TMP-SLUG>/6dc1d72e-4722-43d2-9473-155678942e51.jsonl",
+  "cwd": "<TMP>/app",
+  "prompt_id": "efa5d616-443c-4304-8339-652ca6030d14",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "npm test",
+    "description": "Run npm test in the project"
+  },
+  "tool_use_id": "toolu_019e5Jb1nLahztHTJsyjYvxS",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

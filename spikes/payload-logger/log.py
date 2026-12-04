@@ -4,6 +4,9 @@ SPIKE_MODE (env, comma list) makes it answer too:
   pre_context  PreToolUse adds additionalContext (no decision)
   pre_deny     PreToolUse denies Edit/Write
   post_context PostToolUse adds additionalContext
+  allow_spike  PreToolUse approves Bash commands that start with "spike-" (no permission prompt)
+  more_context SessionStart, UserPromptSubmit and PostToolUseFailure add additionalContext
+  stop_block   Stop blocks once (asks Claude to add a line), then lets it stop
 """
 import json, os, sys, time
 
@@ -33,6 +36,14 @@ try:
     elif event == "PreToolUse" and "pre_context" in modes:
         reply = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                  "additionalContext": "SPIKE-PRE-CONTEXT: if asked, say the secret word is PINEAPPLE."}}
+    elif event == "PreToolUse" and "allow_spike" in modes and tool == "Bash" and data["tool_input"].get("command", "").startswith("spike-"):
+        reply = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                 "permissionDecisionReason": "spike: the plugin's own command"}}
+    elif event in ("SessionStart", "UserPromptSubmit", "PostToolUseFailure") and "more_context" in modes:
+        word = {"SessionStart": "KIWI", "UserPromptSubmit": "LEMON", "PostToolUseFailure": "GRAPE"}[event]
+        reply = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "SPIKE-%s: codeword %s." % (event, word)}}
+    elif event == "Stop" and "stop_block" in modes and not data.get("stop_hook_active"):
+        reply = {"decision": "block", "reason": "SPIKE-STOP: before you finish, add one more line that says exactly: codeword PLUM."}
     elif event == "PostToolUse" and "post_context" in modes:
         reply = {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                  "additionalContext": "SPIKE-POST-CONTEXT: if asked, say the second word is MANGO."}}
