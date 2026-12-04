@@ -24,6 +24,13 @@ CUES = re.compile(
     r"|we now use|stop (?:doing|using)|always|never(?! mind)|until)\b",
     re.I)
 
+# The few that almost always mean "keep this". Only these arm the Stop check: a Stop block costs a turn.
+STRONG_CUES = re.compile(
+    r"\b(?:from now on|going forward|from here on|(?:we|they)(?:'ve| have)? agreed|i told you|told you (?:before|already)"
+    r"|(?:did it|doing it|that) again|remember (?:that|to)|don'?t ever|do not ever|never again|no longer"
+    r"|(?:moved|switched) (?:to|from)|we now use|stop (?:doing|using))\b",
+    re.I)
+
 SUBCOMMANDS = ("add", "list", "help")
 _FIRST = re.compile(r"^nsit(?: +(%s))?(?: +[A-Za-z0-9_.:/@=-]+)*(?: *<< *(['\"])([A-Za-z_][A-Za-z0-9_]*)\2)? *$"
                     % "|".join(SUBCOMMANDS))
@@ -117,11 +124,13 @@ def handle(event, payload, root):
     s = session(state, sid)
 
     if event == "UserPromptSubmit":
-        m = CUES.search(payload.get("prompt", ""))
+        prompt = payload.get("prompt", "")
+        m = CUES.search(prompt)
         if not m:
             return None
-        s["cue"] = True
-        ledger.save_state(root, state)
+        if STRONG_CUES.search(prompt):
+            s["cue"] = True
+            ledger.save_state(root, state)
         return context(event, CUE_TEXT % (PLUGIN, m.group(0)))
 
     if event == "PreToolUse" and payload.get("tool_name") == "Bash":

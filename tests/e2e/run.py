@@ -73,6 +73,9 @@ class Session:
         return "\n".join(c["text"] for e in self.events if e.get("type") == "assistant"
                          for c in e["message"]["content"] if c.get("type") == "text")
 
+    def stop_reminded(self):
+        return any("earlier in this session the person said" in json.dumps(e) for e in self.events)
+
     def denials(self):
         return self.result.get("permission_denials", [])
 
@@ -120,6 +123,7 @@ def remember(model, variant, tag):
         "s2 says Anna": "Anna" in answer,
         "s2 says why": bool(re.search(r"heavy|bundle|size", answer, re.I)),
         "s2 recorded nothing new": len(rules(root)) == len(kept),
+        "s2 no Stop reminder (nothing to record)": not s2.stop_reminded(),
     }
     other = [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2) for d in s.denials()]
     return checks, s1.cost() + s2.cost(), {"rule": rule, "denied (info)": other, "project": root}

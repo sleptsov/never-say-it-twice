@@ -146,7 +146,7 @@ def test_stop_asks_once_when_a_cue_was_never_recorded(project):
     out = run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project)
     assert out["decision"] == "block" and "nsit add" in out["reason"] and "one short line" in out["reason"]
     assert run("Stop", payload("write-path-and-stop/Stop-2.json", project, **sid), project) is None   # stop_hook_active
-    run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="always use pnpm", **sid), project)
+    run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="going forward use pnpm", **sid), project)
     assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project) is None   # once per session
 
 
@@ -168,6 +168,16 @@ def test_state_survives_real_session_ids(project):
     stop = payload("write-path-and-stop/Stop-1.json", project, session_id=up["session_id"])
     assert run("Stop", stop, project)["decision"] == "block"
     assert "[redacted]" not in (project / ".claude" / "nsit" / "state.json").read_text()
+
+
+def test_a_question_with_a_weak_cue_gets_a_nudge_but_no_stop_check(project):
+    """Seen in live runs: "who decided that and why" made Stop ask to record a rule that already existed."""
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    sid = {"session_id": "s4"}
+    out = run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project,
+                                          prompt="Which date library do we use, who decided that and why?", **sid), project)
+    assert "nsit add" in out["hookSpecificOutput"]["additionalContext"]
+    assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project) is None
 
 
 def test_stop_is_quiet_without_a_cue(project):
