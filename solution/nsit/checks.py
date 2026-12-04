@@ -61,7 +61,7 @@ _STOP = set("""a an the and or not no nor but if then else when while for to of 
 were be been being it its this that these those there here we our us you your i me my they them their he she his her
 use uses using used should must never always don dont do does did can cannot will would shall may might keep make sure
 only all any each every instead prefer rather than also just please now new old project code file files folder rule
-rules thing things way src""".split())
+rules thing things way src lib app apps packages pkg""".split())
 
 
 def tokens(text):

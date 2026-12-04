@@ -1,4 +1,5 @@
 """nsit: the command Claude runs to record and list the project's rules."""
+import hashlib
 import os
 import re
 import sys
@@ -13,7 +14,7 @@ why: <the reason they gave, or: not stated>
 paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
 commands: <only if it matters only when certain commands run, such as: git push (it is then shown just before them and nowhere else); otherwise leave this line out>
 until: <only if it has an end: when it stops applying; otherwise leave this line out>
-replaces: <only if it updates an older rule or instruction line: its id (r2) or file:line (CLAUDE.md:7)>
+replaces: <only if it updates an older rule or instruction line: its id (r2), or the ref nsit add lists for a line>
 EOF"""
 
 HELP = """nsit keeps this project's rules between sessions (plugin: never-say-it-twice).
@@ -63,11 +64,17 @@ def is_global(rule):
     return not rule["paths"] and not rule["commands"]
 
 
+def line_ref(rel, n, text):
+    """CLAUDE.md:7#3fa2c1: the number is a hint, the hash of the text decides. Removing one line shifts the
+    numbers of the lines below it, so a bare number could delete the wrong line."""
+    return "%s:%d#%s" % (rel, n, hashlib.sha1(text.encode()).hexdigest()[:6])
+
+
 def similar(root, data, text):
     """(ref, where, line) for every kept rule and instruction line that may say the same thing."""
     found = [(r["id"], ledger.file_for(data, r) or ledger.LEDGER, ledger.rule_line(r))
              for r in data["rules"] if r["status"] == "active" and checks.overlaps(text, r["text"])]
-    found += [("%s:%d" % (rel, n), rel, line) for rel, n, line in checks.instruction_lines(root, ledger.MARKER)
+    found += [(line_ref(rel, n, line), rel, line) for rel, n, line in checks.instruction_lines(root, ledger.MARKER)
               if checks.overlaps(text, line)]
     return found
 
@@ -75,19 +82,28 @@ def similar(root, data, text):
 def resolve(root, data, refs):
     """Check each replaces: ref. Returns (rule ids, {file: [line numbers]}, errors)."""
     ids, lines, errors = [], {}, []
-    content = {("%s:%d" % (rel, n)): (rel, n) for rel, n, _ in checks.instruction_lines(root, ledger.MARKER)}
+    content = checks.instruction_lines(root, ledger.MARKER)
     active = {r["id"] for r in data["rules"] if r["status"] == "active"}
     for ref in refs:
         ref = re.sub(r"^\./", "", ref)
+        m = re.fullmatch(r"(.+):(\d+)(?:#([0-9a-f]{6}))?", ref)
         if ref in active:
             ids.append(ref)
-        elif ref in content:
-            rel, n = content[ref]
-            lines.setdefault(rel, []).append(n)
         elif re.fullmatch(r"r\d+", ref):
             errors.append("replaces: %s is not an active rule (see nsit list)" % ref)
-        else:
+        elif not m or not any(rel == m.group(1) for rel, _, _ in content):
             errors.append("replaces: %s is not a line of an instruction file (CLAUDE.md, .claude/rules/...)" % ref)
+        elif not m.group(3):
+            hits = [line_ref(rel, n, t) for rel, n, t in content if rel == m.group(1) and n == int(m.group(2))]
+            errors.append("replaces: %s needs the line's hash, so the right line is removed even after others moved: %s"
+                          % (ref, "use replaces: %s" % hits[0] if hits else "that line is not an instruction"))
+        else:
+            hits = sorted(((abs(n - int(m.group(2))), n) for rel, n, t in content
+                           if rel == m.group(1) and line_ref(rel, n, t).endswith("#" + m.group(3))))
+            if hits:
+                lines.setdefault(m.group(1), []).append(hits[0][1])
+            else:
+                errors.append("replaces: %s: that line is no longer in %s (already removed or changed)" % (ref, m.group(1)))
     return ids, lines, errors
 
 
@@ -150,8 +166,9 @@ def cmd_add(root, raw, out):
             for ref, where, line in found:
                 out.write("  %s  %s: %s\n" % (ref.ljust(width), where, line))
             out.write("Run nsit add again with the same lines plus one of:\n"
-                      "  replaces: %s   the new rule takes its place (the old line is removed); several: a, b\n"
-                      "  new: yes   if it is a separate rule and those stay as they are\n" % found[0][0])
+                      "  replaces: <ref from the list>   only for lines the new rule makes outdated: they are removed;"
+                      " several: a, b\n"
+                      "  new: yes   if it is a separate rule and those stay as they are\n")
             return 1
 
     ids, remove, errors = resolve(root, data, refs)

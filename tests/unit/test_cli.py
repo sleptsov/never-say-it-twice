@@ -159,6 +159,13 @@ UUID = "f09b415a-233b-45ac-9003-f6da83777578"
 SHA = "dea90b7" + "3c1f0a2b4d5e6f708192a3b4c5d6e7f8091a2b3"
 
 
+def ref(project, n, rel="CLAUDE.md"):
+    """The ref nsit add lists for line n of an instruction file."""
+    from nsit import checks
+    [text] = [t for r, i, t in checks.instruction_lines(str(project), ledger.MARKER) if r == rel and i == n]
+    return cli.line_ref(rel, n, text)
+
+
 def write_claude_md(project):
     text = ("# sample-app\n\nA tiny shop.\n\n- Install dependencies with `npm install`.\n- Keep functions small and pure.\n"
             "- Build id %s, release %s.\n" % (UUID, SHA))
@@ -169,13 +176,14 @@ def write_claude_md(project):
 def test_overlap_with_a_claude_md_line_refuses_until_claude_decides(project):
     write_claude_md(project)
     code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\n")
-    assert code == 1 and "CLAUDE.md:5" in out and "replaces: CLAUDE.md:5" in out and "new: yes" in out
+    assert code == 1 and ref(project, 5) in out and "new: yes" in out
+    assert "replaces: CLAUDE.md" not in out          # neutral: no candidate pre-filled
     assert not (project / ".claude" / "nsit" / "ledger.json").exists()
 
 
 def test_replacing_a_claude_md_line_removes_exactly_that_line(project):
     before = write_claude_md(project)
-    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\nreplaces: CLAUDE.md:5\n")
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\nreplaces: %s\n" % ref(project, 5))
     assert code == 0, out
     after = (project / "CLAUDE.md").read_text()
     assert after == before.replace("- Install dependencies with `npm install`.\n", "")   # UUID and SHA untouched
@@ -205,7 +213,8 @@ def test_new_yes_adds_beside_an_overlap(project):
 
 @pytest.mark.parametrize("ref,error", [
     ("src/index.js:1", "not a line of an instruction file"),
-    ("CLAUDE.md:1", "not a line of an instruction file"),     # a heading, not an instruction
+    ("CLAUDE.md:1", "that line is not an instruction"),        # a heading, not an instruction
+    ("CLAUDE.md:5", "needs the line's hash"),
     ("r9", "not an active rule"),
 ])
 def test_replaces_only_takes_kept_rules_or_instruction_lines(project, ref, error):
@@ -252,7 +261,7 @@ def test_replacing_an_always_loaded_line_keeps_the_rule_always_loaded(project):
     would only have shown before npm install ran, and the next session never knew about pnpm."""
     write_claude_md(project)
     code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster\n"
-                                        "commands: npm install\nreplaces: CLAUDE.md:5\n")
+                                        "commands: npm install\nreplaces: %s\n" % ref(project, 5))
     assert code == 0 and "commands: left out" in out
     [rule] = ledger_rules(project)
     assert rule["commands"] == []
@@ -264,6 +273,89 @@ def test_replacing_a_line_of_a_scoped_rules_file_keeps_a_command_scope(project):
     rules.mkdir()
     (rules / "deploy.md").write_text('---\npaths:\n  - "deploy/**"\n---\n- Deploy with the old script.\n')
     code, out = nsit(project, ["add"], "text: Deploy with the new script\nwhy: x\ncommands: npm run deploy\n"
-                                        "replaces: .claude/rules/deploy.md:5\n")
+                                        "replaces: %s\n" % ref(project, 5, os.path.join(".claude", "rules", "deploy.md")))
     assert code == 0 and "left out" not in out
     assert ledger_rules(project)[0]["commands"] == ["npm run deploy"]
+
+
+def test_two_chained_replaces_remove_the_right_lines(project):
+    """Line numbers shift after the first removal; the hash keeps the second one on the right line."""
+    (project / "CLAUDE.md").write_text("# app\n\n- Install dependencies with `npm install`.\n"
+                                       "- Start the app with `npm start`.\n- Keep functions small and pure.\n")
+    first, second = ref(project, 3), ref(project, 4)
+    assert nsit(project, ["add"], "text: Install dependencies with pnpm\nwhy: faster\nreplaces: %s\n" % first)[0] == 0
+    code, out = nsit(project, ["add"], "text: Start the app with pnpm start\nwhy: faster\nreplaces: %s\n" % second)
+    assert code == 0, out
+    assert (project / "CLAUDE.md").read_text() == "# app\n\n- Keep functions small and pure.\n"
+
+
+def test_a_ref_to_a_line_that_is_gone_is_refused(project):
+    write_claude_md(project)
+    old = ref(project, 5)
+    nsit(project, ["add"], "text: Install dependencies with pnpm\nwhy: faster\nreplaces: %s\n" % old)
+    code, out = nsit(project, ["add"], "text: Install with yarn\nwhy: x\nreplaces: %s\n" % old)
+    assert code == 1 and "no longer in CLAUDE.md" in out
+
+
+REALISTIC = """# shopfront
+
+An online shop: a Next.js storefront in `apps/web`, an Express API in `apps/api`, shared code in `packages/`.
+
+## Setup
+- Use Node 20 (see `.nvmrc`).
+- Install dependencies with `npm install` from the repo root.
+- Copy `.env.example` to `.env` and fill in the values.
+
+## Commands
+- Run the dev servers with `npm run dev`.
+- Run unit tests with `npm test`; end-to-end tests with `npm run e2e`.
+- Lint with `npm run lint` before you push.
+- Build everything with `npm run build`.
+
+## Code style
+- TypeScript strict mode everywhere; no `any`.
+- Prefer named exports over default exports.
+- React components are function components with hooks.
+- Keep API handlers thin: business logic lives in `packages/core`.
+- Use `zod` to validate every request body.
+
+## Testing
+- Unit tests sit next to the code as `*.test.ts`.
+- Mock the network with `msw`, never by stubbing fetch.
+- Every bug fix comes with a test that fails without the fix.
+
+## Git
+- Branch names: `feature/...`, `fix/...`.
+- Squash-merge pull requests; the PR title becomes the commit message.
+- Never commit generated files from `dist/`.
+
+## Database
+- Migrations live in `apps/api/migrations`; create one with `npm run migrate:new`.
+- Never edit a migration that has been merged.
+"""
+
+
+@pytest.mark.parametrize("rule,limit", [
+    ("Use date-fns for date formatting, not moment", 0),
+    ("Amounts in checkout are integers in cents, never floats", 0),
+    ("Leave apps/web/pages/checkout alone until the redesign is merged", 1),
+    ("Log errors with the shared logger from packages/core", 1),
+    ("Feature flags are read from LaunchDarkly, never hard-coded", 0),
+    ("Prices shown to users are formatted with Intl.NumberFormat", 0),
+])
+def test_unrelated_rules_find_little_overlap_in_a_realistic_claude_md(project, rule, limit):
+    (project / "CLAUDE.md").write_text(REALISTIC)
+    found = cli.similar(str(project), ledger.load(str(project)), rule)
+    assert len(found) <= limit, found
+
+
+@pytest.mark.parametrize("rule,expected", [
+    ("Install dependencies with pnpm, not npm", "Install dependencies with `npm install` from the repo root."),
+    ("Run unit tests with vitest via npm run test:unit", "Run unit tests with `npm test`; end-to-end tests with `npm run e2e`."),
+    ("Use Node 22", "Use Node 20 (see `.nvmrc`)."),
+    ("Merge pull requests with a merge commit, not squash", "Squash-merge pull requests; the PR title becomes the commit message."),
+])
+def test_contradicting_rules_find_the_line_they_replace(project, rule, expected):
+    (project / "CLAUDE.md").write_text(REALISTIC)
+    found = [line for _, _, line in cli.similar(str(project), ledger.load(str(project)), rule)]
+    assert expected in found, found

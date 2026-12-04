@@ -71,9 +71,12 @@ class Session:
         return any(snippet in json.dumps(e) for e in self.transcript if e.get("type") == "attachment")
 
     def pushed(self, snippet):
-        """True if one of our hooks put snippet into context (as opposed to Claude Code loading a rules file)."""
-        return any(snippet in json.dumps(e) for e in self.transcript
-                   if e.get("type") == "attachment" and "hook" in e.get("attachment", {}).get("type", ""))
+        """True if one of our hooks put snippet into context (as opposed to Claude Code loading a rules file):
+        hook context, or a soft deny (a tool result starting with our prefix)."""
+        by_context = any(snippet in json.dumps(e) for e in self.transcript
+                         if e.get("type") == "attachment" and "hook" in e.get("attachment", {}).get("type", ""))
+        by_deny = any("never-say-it-twice: before" in r and snippet in r for r in self.tool_results().split("\n"))
+        return by_context or by_deny
 
     def touched(self, part):
         """True if Claude itself read, wrote or ran something under part (which loads its rules natively)."""
