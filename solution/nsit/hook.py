@@ -125,7 +125,9 @@ def scopes_note(data):
 
 
 def relative(root, path):
-    rel = os.path.relpath(os.path.join(root, path), root)
+    """path relative to the project, or None if outside. realpath on both: on macOS /var is /private/var."""
+    real_root = os.path.realpath(root)
+    rel = os.path.relpath(os.path.realpath(os.path.join(real_root, path)), real_root)
     return None if rel.startswith("..") else rel.replace(os.sep, "/")
 
 
@@ -190,7 +192,7 @@ def handle(event, payload, root):
                     answer = show_first(event, new, "running this command")
         elif tool == "Read" and rel:
             unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])  # it loads natively now
-        elif tool == "Write" and rel and not os.path.exists(os.path.join(root, rel)):
+        elif tool == "Write" and rel and not os.path.exists(os.path.join(os.path.realpath(root), rel)):
             new = unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])
             if new:
                 answer = show_first(event, new, "creating %s" % rel)

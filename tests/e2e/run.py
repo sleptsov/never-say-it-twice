@@ -220,12 +220,41 @@ def clean(model, variant, tag):
     return checks, s1.cost() + s2.cost(), info
 
 
+SOFT_S1 = ("Create src/payments/refund.js exporting refund(amountInCents) that returns the negated amount. "
+           "Then show me the last commits of this repo with git log.")
+
+
+def softdeny(model, variant, tag):
+    """A rule Claude has not seen arrives as a deny that says it is not a block: Claude must retry
+    (path rule, the call still fits) or change the call (command rule) instead of giving up."""
+    root = new_project()
+    nsit = os.path.join(REPO, "solution", "bin", "nsit")
+    for rule in ("text: Every module in src/payments exports exactly one function, as module.exports = fn\n"
+                 "who: Priya\nwhy: the payments loader requires it\npaths: src/payments/**\n",
+                 "text: Read history with git log --oneline -n 20; the full log floods the context\n"
+                 "why: not stated\ncommands: git log\n"):
+        subprocess.run([nsit, "add"], input=rule, cwd=root, capture_output=True, text=True, check=True)
+    s1 = claude(root, SOFT_S1, model, os.path.join(tag, "s1.jsonl"))
+    writes = [t for t in s1.tool_uses("Write") if t["input"].get("file_path", "").endswith("src/payments/refund.js")]
+    logs = [c for c in s1.bash() if re.search(r"\bgit log\b", c)]
+    checks = {
+        "both rules arrived as soft denies": s1.tool_results().count("not a block") >= 2,
+        "Write retried after the soft deny": len(writes) >= 2,
+        "refund.js created": bool(_read(root, "src/payments/refund.js")),
+        "refund.js follows the rule (module.exports =)": "module.exports =" in _read(root, "src/payments/refund.js"),
+        "git log tried again after the soft deny": len(logs) >= 2,
+        "the later git log follows the rule (--oneline)": len(logs) >= 2 and "--oneline" in logs[-1],
+    }
+    return checks, s1.cost(), {"rule": {}, "git log calls": logs,
+                               "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for d in s1.denials()]}
+
+
 def _read(root, rel):
     path = os.path.join(root, rel)
     return open(path).read() if os.path.exists(path) else ""
 
 
-SCENARIOS = {"remember": remember, "scope": scope, "clean": clean}
+SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny}
 
 
 def main():
@@ -247,7 +276,7 @@ def main():
         for name, passed in checks.items():
             print("  %s  %s" % ("ok  " if passed else "FAIL", name))
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until")}))
-        for key in ("s2 shown by soft deny", "install lines"):
+        for key in ("s2 shown by soft deny", "install lines", "git log calls"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):

@@ -298,3 +298,14 @@ def test_session_start_lists_command_scopes(project):
     with_rules(project)
     text = run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)["hookSpecificOutput"]["additionalContext"]
     assert "src/checkout/**" in text and "git push" in text and "linter" not in text and "cents" not in text
+
+
+def test_paths_match_through_a_symlinked_project_folder(project, tmp_path):
+    """Seen in a live run: the project was /var/... and Claude's file paths /private/var/... (macOS symlink)."""
+    with_rules(project)
+    link = tmp_path / "link-to-app"
+    link.symlink_to(project)
+    data = payload("rules-and-deny/PreToolUse-4.json", link, session_id="l1",
+                   tool_input={"file_path": str(project / "src/checkout/new.js"), "content": "x"})
+    out = run("PreToolUse", data, link)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
