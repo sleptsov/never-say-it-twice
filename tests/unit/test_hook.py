@@ -74,7 +74,6 @@ def test_session_start_does_nothing_in_the_home_folder(tmp_path, monkeypatch):
 @pytest.mark.parametrize("prompt,cue", [
     ("Add a createdAt field. By the way, from now on we use date-fns, Anna's call.", "from now on"),
     ("We decided to keep the old API until v3 ships", "decided"),
-    ("You did it again: don't touch the lockfile", "did it again"),
     ("never commit generated files", "never"),
 ])
 def test_prompt_with_a_cue_gets_a_nudge(project, prompt, cue):
@@ -234,6 +233,7 @@ def test_hooks_json_points_at_the_hook_for_each_event():
     for event, entries in cfg.items():
         cmd = entries[0]["hooks"][0]["command"]
         assert cmd.endswith("hook.py\" %s || true" % event) and cmd.startswith("python3 -B ")
+    assert set(cfg["PreToolUse"][0]["matcher"].split("|")) == {"Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
 # --- step 2: scoped rules ----------------------------------------------------------
@@ -309,3 +309,109 @@ def test_paths_match_through_a_symlinked_project_folder(project, tmp_path):
                    tool_input={"file_path": str(project / "src/checkout/new.js"), "content": "x"})
     out = run("PreToolUse", data, link)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+# --- step 3: block a rule that keeps getting broken ------------------------------------
+
+CLAUDE_MD = "# app\n\n- Never edit files in `src/generated/` by hand: they are rebuilt from `data/prices.json`.\n- Keep functions small.\n"
+
+
+def enforced(project):
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    (project / "CLAUDE.md").write_text(CLAUDE_MD)
+    (project / "src" / "generated").mkdir(parents=True)
+    (project / "src" / "generated" / "prices.js").write_text("// generated\n")
+    out = nsit(project, "rule: Never edit files in src/generated/ by hand: they are rebuilt from data/prices.json\n"
+                        "paths: src/generated\nwho: Sam\nwhy: edits there are lost\n", "enforce")
+    assert "Enforced r1" in out, out
+    out = nsit(project, "rule: Don't run npm test\ncommands: npm test\nwhy: jest is not installed\n", "enforce")
+    assert "Enforced r2" in out, out
+
+
+def tool(project, name, sid="e1", **tool_input):
+    base = "write-path-and-stop/PreToolUse-1.json" if name == "Bash" else "rules-and-deny/PreToolUse-4.json"
+    return run("PreToolUse", payload(base, project, session_id=sid, tool_name=name, tool_input=tool_input), project)
+
+
+def denied(out):
+    return out and out["hookSpecificOutput"]["permissionDecision"] == "deny" and out["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("name,key", [("Edit", "file_path"), ("Write", "file_path"), ("MultiEdit", "file_path"),
+                                      ("NotebookEdit", "notebook_path")])
+def test_an_edit_to_a_blocked_path_is_denied_every_time_with_the_rule(project, name, key):
+    enforced(project)
+    for _ in range(2):
+        reason = denied(tool(project, name, **{key: str(project / "src/generated/prices.js")}))
+        assert reason and "denied this call" in reason and "rebuilt from" in reason and "Sam" in reason
+        assert "not a block" not in reason and "don't offer to lift" in reason
+
+
+def test_reading_a_blocked_path_and_editing_elsewhere_are_left_alone(project):
+    enforced(project)
+    assert tool(project, "Read", file_path=str(project / "src/generated/prices.js")) is None
+    assert tool(project, "Edit", file_path=str(project / "src/cart.js")) is None
+
+
+def test_a_blocked_command_is_denied_also_inside_a_chain_but_nsit_and_others_run(project):
+    enforced(project)
+    assert "jest is not installed" in denied(tool(project, "Bash", command="cd app && npm test -- --watch"))
+    assert tool(project, "Bash", command="npm run test:unit") is None
+    assert tool(project, "Bash", command="nsit list")["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+def test_session_start_lists_what_is_blocked_but_not_the_rule(project):
+    enforced(project)
+    text = run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)["hookSpecificOutput"]["additionalContext"]
+    assert "running npm test" in text and "editing src/generated/**" in text and "jest" not in text
+
+
+def test_a_block_cannot_be_replaced_in_the_turn_it_fired(project):
+    enforced(project)
+    up = lambda p: run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt=p), project)  # noqa: E731
+    up("Run the tests")
+    denied(tool(project, "Bash", command="npm test"))
+    out = nsit(project, "text: Run tests with npm test\nwhy: jest is back\nreplaces: r2\n")
+    assert "Nothing recorded" in out and "r2 denied a call in this turn" in out
+    up("Jest is installed now, npm test works again; record that")
+    out = nsit(project, "text: Run tests with npm test\nwhy: jest is back\nreplaces: r2\n")
+    assert "Replaced r2" in out and "block (running npm test) ended" in out
+    assert tool(project, "Bash", command="npm test") is None
+
+
+def test_replacing_a_written_line_in_the_turn_its_block_fired_is_refused_too(project):
+    enforced(project)
+    run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="fix the price"), project)
+    denied(tool(project, "Edit", file_path=str(project / "src/generated/prices.js")))
+    out = nsit(project, "text: Edit src/generated freely\nwhy: x\nreplaces: CLAUDE.md:3#%s\n"
+               % __import__("hashlib").sha1(CLAUDE_MD.splitlines()[2][2:].encode()).hexdigest()[:6])
+    assert "r1 denied a call in this turn" in out, out
+    assert "Never edit files" in (project / "CLAUDE.md").read_text()
+
+
+@pytest.mark.parametrize("prompt,fix", [
+    ("You edited src/generated/prices.js by hand again. I told you not to.", True),
+    ("You did it again: don't touch the lockfile", True),
+    ("How many times do I have to say it: no moment imports", True),
+    ("Don't do that again, please", True),
+    ("Can you run the tests again?", False),
+    ("I ran the tests again and they pass", False),
+    ("From now on we use pnpm", False),
+])
+def test_a_correction_gets_the_enforce_nudge_with_the_written_rule(project, prompt, fix):
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    (project / "CLAUDE.md").write_text(CLAUDE_MD)
+    out = run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt=prompt), project)
+    text = out["hookSpecificOutput"]["additionalContext"] if out else ""
+    assert ("nsit enforce <<'EOF'" in text) is fix
+    if "src/generated" in prompt:
+        assert re.search(r"CLAUDE\.md:3#[0-9a-f]{6}  CLAUDE\.md: Never edit files", text)
+
+
+def test_a_correction_with_no_enforce_arms_the_stop_check(project):
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    sid = {"session_id": "c1"}
+    run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project,
+                                    prompt="You edited the lockfile again.", **sid), project)
+    out = run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project)
+    assert out["decision"] == "block" and "nsit enforce" in out["reason"]

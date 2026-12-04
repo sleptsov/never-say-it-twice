@@ -34,6 +34,20 @@ def command_matches(patterns, command):
     return False
 
 
+# A block pattern must never stop everyday reading and looking around.
+_EVERYDAY = ["ls", "ls -la", "pwd", "cd src", "cat README.md", "echo ok", "git status", "git diff", "git log",
+             "grep -r x .", "head -n 5 x", "nsit list"]
+
+
+def too_broad_command(pattern):
+    return command_matches([pattern], "") or any(command_matches([pattern], c) for c in _EVERYDAY)
+
+
+def too_broad_path(glob):
+    """True for a glob that matches about everything, such as ** or **/*."""
+    return all(path_matches([glob], p) for p in ("package.json", "src/index.js", "docs/guide/intro.md"))
+
+
 GENERIC_FOLDERS = {"src", "lib", "app", "apps", "packages", "source", "test", "tests", "spec", "specs", "docs",
                    "components", "modules", "pkg", "internal", "cmd", "main", "public", "static", "assets", "index"}
 

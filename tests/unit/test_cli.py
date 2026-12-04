@@ -359,3 +359,103 @@ def test_contradicting_rules_find_the_line_they_replace(project, rule, expected)
     (project / "CLAUDE.md").write_text(REALISTIC)
     found = [line for _, _, line in cli.similar(str(project), ledger.load(str(project)), rule)]
     assert expected in found, found
+
+
+# --- step 3: nsit enforce ---------------------------------------------------------------
+
+GEN = "Never edit files in `src/generated/` by hand: they are rebuilt from `data/prices.json`."
+
+
+def with_claude_md(project):
+    (project / "CLAUDE.md").write_text("# app\n\n- Install dependencies with `npm install`.\n- %s\n" % GEN)
+    return "CLAUDE.md:4#" + __import__("hashlib").sha1(("%s" % GEN).encode()).hexdigest()[:6]
+
+
+def test_enforce_a_written_line_by_its_text_keeps_the_line_where_it_is(project):
+    with_claude_md(project)
+    before = (project / "CLAUDE.md").read_text()
+    code, out = nsit(project, ["enforce"], "rule: Never edit files in src/generated/ by hand: they are rebuilt from "
+                                           "data/prices.json\npaths: src/generated\nwhy: edits there are lost\n")
+    assert code == 0 and "Enforced r1: from now on, editing src/generated/** is denied" in out, out
+    [rule] = ledger_rules(project)
+    assert rule["file"] == "CLAUDE.md" and rule["block_paths"] == ["src/generated/**"] and rule["who"] == "Test Person"
+    assert (project / "CLAUDE.md").read_text() == before
+    assert not (project / ".claude" / "rules").exists()                         # not rendered a second time
+    assert "Nothing recorded" not in nsit(project, ["add"], "text: Use pnpm\nwhy: x\nnew: yes\n")[1]
+    code, out = nsit(project, ["add"], "text: Never edit generated files in src/generated\nwhy: x\n")
+    assert out.count("src/generated") >= 1 and "r1" not in out.split("Run nsit add")[0]   # listed once, as the line
+
+
+def test_enforce_by_hashed_ref_and_a_bare_line_number_is_refused(project):
+    ref = with_claude_md(project)
+    code, out = nsit(project, ["enforce"], "rule: CLAUDE.md:4\npaths: src/generated/**\nwhy: x\n")
+    assert code == 1 and "use rule: %s" % ref in out
+    code, out = nsit(project, ["enforce"], "rule: %s\npaths: src/generated/**\nwhy: x\n" % ref)
+    assert code == 0 and ledger_rules(project)[0]["text"].startswith("Never edit files")
+
+
+def test_enforce_with_loose_text_lists_candidates_and_new_yes_records_a_new_rule(project):
+    with_claude_md(project)
+    code, out = nsit(project, ["enforce"], "rule: Don't edit generated price files\npaths: src/generated\nwhy: x\n")
+    assert code == 1 and "Which rule was broken?" in out and "CLAUDE.md:4#" in out
+    assert not (project / ".claude" / "nsit" / "ledger.json").exists()
+    code, out = nsit(project, ["enforce"], "rule: Don't edit generated price files\npaths: src/generated\nwhy: x\nnew: yes\n")
+    assert code == 0 and ledger_rules(project)[0]["file"] == ""
+    assert "blocked: editing src/generated/**" in (project / ".claude" / "rules" / "nsit.md").read_text()
+
+
+def test_enforce_a_rule_nobody_wrote_records_it(project):
+    code, out = nsit(project, ["enforce"], "rule: Don't run npm test: jest is not installed\ncommands: npm test\n"
+                                           "who: Sam\nwhy: it always fails\n")
+    assert code == 0, out
+    [rule] = ledger_rules(project)
+    assert (rule["who"], rule["block_commands"], rule["file"]) == ("Sam", ["npm test"], "")
+    assert ledger.load_state(str(project))["last_add"] > 0                       # disarms the Stop check
+
+
+def test_enforce_again_adds_patterns_and_never_removes_them(project):
+    nsit(project, ["add"], "text: Use pnpm, not npm\nwhy: faster installs\n")
+    nsit(project, ["enforce"], "rule: r1\ncommands: npm install\nwhy: x\n")
+    code, out = nsit(project, ["enforce"], "rule: r1\ncommands: npm i, npm install\nwhy: x\n")
+    assert code == 0 and ledger_rules(project)[0]["block_commands"] == ["npm install", "npm i"]
+    assert ledger_rules(project)[0]["who"] == "Test Person" and ledger_rules(project)[0]["why"] == "faster installs"
+
+
+@pytest.mark.parametrize("fields,error", [
+    ("rule: r1\nwhy: x\n", "commands: or paths: is required"),
+    ("rule: r1\ncommands: npm test\n", "why: is required"),
+    ("commands: npm test\nwhy: x\n", "rule: is required"),
+    ("rule: r1\ncommands: git\nwhy: x\n", "everyday commands"),
+    ("rule: r1\ncommands: *\nwhy: x\n", "everyday commands"),
+    ("rule: r1\npaths: **\nwhy: x\n", "about every file"),
+    ("rule: r9\ncommands: npm test\nwhy: x\n", "r9 is not an active rule"),
+])
+def test_enforce_refuses_bad_input(project, fields, error):
+    nsit(project, ["add"], "text: Use pnpm, not npm\nwhy: faster installs\n")
+    code, out = nsit(project, ["enforce"], fields)
+    assert code == 1 and error in out and "nsit enforce <<'EOF'" in out
+
+
+def test_add_points_to_enforce_when_the_rule_already_exists(project):
+    ref = with_claude_md(project)
+    code, out = nsit(project, ["add"], "text: %s\nwhy: x\n" % GEN.replace("`", ""))
+    assert "Already in CLAUDE.md:4" in out and "nsit enforce with rule: %s" % ref in out
+    code, out = nsit(project, ["add"], "text: Never hand-edit src/generated files\nwhy: x\n")
+    assert code == 1 and "broken again" in out and "nsit enforce" in out
+
+
+def test_replacing_a_written_line_ends_the_block_kept_for_it(project):
+    ref = with_claude_md(project)
+    nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    code, out = nsit(project, ["add"], "text: Edit src/generated only through npm run gen\nwhy: y\nreplaces: %s\n" % ref)
+    assert code == 0 and "Replaced r1" in out and "block (editing src/generated/**) ended" in out, out
+    assert [r["status"] for r in ledger_rules(project)] == ["replaced", "active"]
+    assert "Never edit files" not in (project / "CLAUDE.md").read_text()
+
+
+def test_written_lines_kept_for_a_block_do_not_count_against_the_cap(project):
+    ref = with_claude_md(project)
+    nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    for i in range(cli.GLOBAL_CAP):
+        code, out = nsit(project, ["add"], "text: Rule number %d about topic%d\nwhy: x\nnew: yes\n" % (i, i))
+        assert code == 0, out

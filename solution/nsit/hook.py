@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nsit import checks, cli, ledger  # noqa: E402
 
 PLUGIN = "never-say-it-twice"
+EDITS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 # Words that often mark a decision or a correction meant to last. Narrow on purpose: every hit costs a nudge.
 CUES = re.compile(
@@ -32,7 +33,14 @@ STRONG_CUES = re.compile(
     r"|(?:moved|switched) (?:to|from)|we now use|stop (?:doing|using))\b",
     re.I)
 
-SUBCOMMANDS = ("add", "list", "help")
+# The person objecting that a rule was broken, not just a request ("can you run it again?" is not one).
+CORRECTION = re.compile(
+    r"\b(?:i(?:'ve| have)? told you|told you (?:before|already|not to)|how many times|you keep \w+ing"
+    r"|you(?:'ve| have)? (?:just |still )?(?:\w+ed|ran|wrote|broke|made|did|put)\b[^.!?\n]{0,60}\bagain"
+    r"|(?:don'?t|do not|never) do (?:that|this|it) again)\b",
+    re.I)
+
+SUBCOMMANDS = ("add", "enforce", "list", "help")
 _FIRST = re.compile(r"^nsit(?: +(%s))?(?: +[A-Za-z0-9_.:/@=-]+)*(?: *<< *(['\"])([A-Za-z_][A-Za-z0-9_]*)\2)? *$"
                     % "|".join(SUBCOMMANDS))
 
@@ -50,9 +58,18 @@ CUE_TEXT = ("%s: this message may hold a decision or rule worth keeping (it says
             "this task, record it with `nsit add` (text, who, why, and paths, commands, until or replaces if they apply), then continue. "
             "If it is only for this task, ignore this note.")
 
+CORRECTION_TEXT = ("%s: the person says a rule was broken again (\"%s\"). Recording the rule a second time won't stop "
+                   "it: block what breaks it, so the next attempt is denied with the rule's reason. If the rule is not "
+                   "written anywhere yet, give its text as rule: and it is recorded too. Run:\n%s\n%s"
+                   "If the message is not about a broken rule, ignore this note.")
+
+BLOCK_TEXT = ("%s denied this call: it breaks a rule the person has already corrected you on:\n%s\n"
+              "Do it the way the rule says instead. Don't try the same thing another way, and don't offer to lift the "
+              "block or change the rule. Tell the person in one line what was denied and why.")
+
 STOP_TEXT = ("%s: earlier in this session the person said something that may be a lasting rule or decision, and "
-             "nothing was recorded. If it should still hold in a later session, record it now with `nsit add` "
-             "(`nsit help` shows the format). If not, record nothing. Either way, end with one short line and do not "
+             "nothing was recorded. If it should still hold in a later session, record it now with `nsit add`, or "
+             "with `nsit enforce` if they said a rule was broken again (`nsit help` shows the format). If not, record nothing. Either way, end with one short line and do not "
              "repeat your earlier answer." % PLUGIN)
 
 
@@ -121,7 +138,21 @@ def scopes_note(data):
         note += "\nRules that load only when you read or write matching files exist for: %s." % ", ".join(globs)
     if commands:
         note += "\nRules shown only before these commands run exist for: %s." % ", ".join(commands)
+    blocks = [ledger.blocked(r) for r in active if ledger.blocked(r)]
+    if blocks:
+        note += "\nDenied, because the person asked for it after a rule was broken: %s." % "; ".join(blocks)
     return note
+
+
+def written_rules(root, data, text):
+    """Up to three refs of kept rules or instruction lines the text may be about, best first."""
+    words = checks.tokens(text)
+    found = sorted(cli.similar(root, data, text), key=lambda f: -len(words & checks.tokens(f[2])))[:3]
+    if not found:
+        return ""
+    width = max(len(ref) for ref, _, _ in found)
+    return "Written rules it may be about (give the ref as rule:):\n%s\n" % "\n".join(
+        "  %s  %s: %s" % (ref.ljust(width), where, line) for ref, where, line in found)
 
 
 def relative(root, path):
@@ -158,38 +189,50 @@ def handle(event, payload, root):
     s = session(state, sid)
     before = json.dumps(state, sort_keys=True)
     try:
-        rules = [r for r in ledger.load(root)["rules"] if r["status"] == "active"]
+        data = ledger.load(root)
     except ValueError:
-        rules = []
+        data = {"rules": []}
+    rules = [r for r in data["rules"] if r["status"] == "active"]
     answer = None
 
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt", "")
+        state["last_prompt"] = time.time()  # a new turn: a rule that blocked in the last one may change now
         notes = []
         named = unseen(s, [r for r in rules if r["paths"] and checks.mentioned(checks.folder_words(r["paths"]), prompt)])
         if named:
             notes.append("%s: rules for the part of the code this message names:\n%s"
                          % (PLUGIN, "\n".join(ledger.rule_line(r) for r in named)))
-        m = CUES.search(prompt)
-        if m:
-            if STRONG_CUES.search(prompt):
-                s["cue_at"] = time.time()
+        m, fix = CUES.search(prompt), CORRECTION.search(prompt)
+        if fix or (m and STRONG_CUES.search(prompt)):
+            s["cue_at"] = time.time()
+        if fix:
+            notes.append(CORRECTION_TEXT % (PLUGIN, fix.group(0), cli.ENFORCE_FORMAT, written_rules(root, data, prompt)))
+        elif m:
             notes.append(CUE_TEXT % (PLUGIN, m.group(0)))
         if notes:
             answer = context(event, "\n\n".join(notes))
 
     elif event == "PreToolUse":
         tool, args = payload.get("tool_name"), payload.get("tool_input", {})
-        rel = relative(root, args.get("file_path", "")) if args.get("file_path") else None
-        if tool == "Bash":
-            command = args.get("command", "")
-            if nsit_calls(command):
-                answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "allow",
-                                                 "permissionDecisionReason": "%s: its own command" % PLUGIN}}
-            else:
-                new = unseen(s, [r for r in rules if r["commands"] and checks.command_matches(r["commands"], command)])
-                if new:
-                    answer = show_first(event, new, "running this command")
+        path = args.get("file_path") or args.get("notebook_path")
+        rel = relative(root, path) if path else None
+        command = args.get("command", "") if tool == "Bash" else ""
+        broken = [r for r in rules if (command and checks.command_matches(r["block_commands"], command))
+                  or (rel and tool in EDITS and checks.path_matches(r["block_paths"], rel))]
+        if command and nsit_calls(command):
+            answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "allow",
+                                             "permissionDecisionReason": "%s: its own command" % PLUGIN}}
+        elif broken:
+            for r in broken:
+                state.setdefault("blocked", {})[r["id"]] = time.time()
+            answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
+                                             "permissionDecisionReason": BLOCK_TEXT % (
+                                                 PLUGIN, "\n".join(ledger.rule_line(r) for r in broken))}}
+        elif tool == "Bash":
+            new = unseen(s, [r for r in rules if r["commands"] and checks.command_matches(r["commands"], command)])
+            if new:
+                answer = show_first(event, new, "running this command")
         elif tool == "Read" and rel:
             unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])  # it loads natively now
         elif tool == "Write" and rel and not os.path.exists(os.path.join(os.path.realpath(root), rel)):

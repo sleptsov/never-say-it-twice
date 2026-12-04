@@ -5,6 +5,7 @@
   "scripts": {
     "test": "jest",
     "test:unit": "node --test",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "gen": "node scripts/gen.js"
   }
 }
