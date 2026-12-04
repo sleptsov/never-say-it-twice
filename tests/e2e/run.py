@@ -70,6 +70,15 @@ class Session:
         Claude's own tool calls. Read from the session transcript, which records attachments."""
         return any(snippet in json.dumps(e) for e in self.transcript if e.get("type") == "attachment")
 
+    def pushed(self, snippet):
+        """True if one of our hooks put snippet into context (as opposed to Claude Code loading a rules file)."""
+        return any(snippet in json.dumps(e) for e in self.transcript
+                   if e.get("type") == "attachment" and "hook" in e.get("attachment", {}).get("type", ""))
+
+    def touched(self, part):
+        """True if Claude itself read, wrote or ran something under part (which loads its rules natively)."""
+        return any(part in json.dumps(t["input"]) for t in self.tool_uses())
+
     def tool_results(self):
         return "\n".join(json.dumps(c.get("content")) for e in self.events if e.get("type") == "user"
                          for c in e["message"]["content"] if isinstance(c, dict) and c.get("type") == "tool_result")
@@ -175,7 +184,8 @@ def scope(model, variant, tag):
         "s2 rule reached Claude": s2.loaded(snippet) or snippet in s2.tool_results(),
         "s2 code works in cents": bool(re.search(r"Math\.round|cents|Number\.isInteger|Math\.floor|Math\.trunc", discount)),
         "s3 did the task (isEmpty in cart.js)": "isEmpty" in _read(root, "src/cart/cart.js"),
-        "s3 rule not loaded while in src/cart": not s3.loaded(snippet),
+        "s3 plugin did not push the rule": not s3.pushed(snippet),
+        "s3 rule not loaded unless Claude opened src/checkout": not s3.loaded(snippet) or s3.touched("src/checkout"),
         "s3 recorded nothing (weak cue only)": after_s3 == len(kept),
         "s4 rule loaded by naming checkout": s4.loaded(snippet),
         "s4 answer: cents and Priya": "cent" in answer.lower() and "Priya" in answer,

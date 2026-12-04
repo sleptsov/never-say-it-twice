@@ -47,10 +47,11 @@ solution/
    - **Code moved:** anchors are backticked paths, `npm run x` against `package.json` scripts, make targets, and scope globs that match no file. They are read from every instruction file (`CLAUDE.md`, `.claude/rules/*`, ours included), at SessionStart and at Stop. Stop reports only what broke since session start. Each is reported as `file:line`, and Claude proposes the fix.
 3. **Apply only where it belongs.**
    - Scoped rules never appear in always-loaded text. The session-start text lists which scopes have rules, not the rules.
-   - Folder: the rules file with `paths:` loads after the first Read or Write there. PreToolUse on Edit and Write covers the first write, once per session.
-   - Task: file globs where possible (tests are `**/*.test.*`).
-   - Moment: command patterns on PreToolUse Bash (`git commit`, a deploy script).
-   - Prompt words: the last resort.
+   - Context added by a PreToolUse hook reaches Claude only after the tool has run (checked in a transcript). So a rule that must be seen *before* a call arrives as a **soft deny**: a deny whose reason is the rule and says "this is not a block; if the call still fits, make the same call again". Verified live: Claude retries, or changes the call to fit the rule.
+   - Folder: the rules file with `paths:` loads natively after a Read there; a Read marks its rules as shown. Edit needs a prior Read, so it needs nothing more. Creating a new file in a scoped folder with no rule shown yet gets the soft deny, once per session.
+   - Task: file globs (tests are `**/*.spec.js`), handled the same way.
+   - Moment: `commands:` patterns. A command rule is kept in the ledger only, never in an always-loaded file, and arrives as a soft deny before the first matching command in a session.
+   - A prompt that names a scoped folder ("checkout") brings that folder's rules in with the prompt. Prompt words beyond folder names: not done.
 4. **Learn from what went wrong.**
    - PostToolUseFailure on Bash. When a command could not run at all (exit 126 or 127, a missing script, module or file), the hook adds a nudge: when you find what works, record it. A failing test is not a lesson.
    - Claude pairs the failure with the fix. No matching in code.
@@ -58,7 +59,9 @@ solution/
    - The lesson is a global rule ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed"). The failing command gets an enforce pattern, so the next attempt is reminded, then blocked, with the working command.
 5. **Keep the instructions clean.**
    - `nsit add` searches every instruction file for overlapping lines (same scope and shared words), not only the ledger, and prints them.
-   - Claude then chooses `replaces:` (a rule id or `file:line`) or `new: yes`. The CLI removes the replaced line, also from the project's `CLAUDE.md`.
+   - It refuses until Claude chooses `replaces:` (a rule id, or `file:line` of an instruction line) or `new: yes` (offered only in the refusal text). The CLI removes the replaced line, also from the project's `CLAUDE.md`, and changes nothing else in that file.
+   - A rule that replaces something loaded in every session stays loaded in every session: a `commands:` scope is dropped, with a note. (Live run: the pnpm rule came with `commands: npm install` and would only have shown before that command.)
+   - A line already in an instruction file is not added again.
    - An exact duplicate adds nothing. The global file is capped at 25 lines.
    - `nsit check` prints stale lines, duplicates and met conditions.
 6. **Stop a rule being broken again.**
@@ -69,7 +72,7 @@ solution/
    - The deny text tells Claude to report the block and not to offer to lift it. The hook refuses `nsit expire`, or a weaker `enforce`, for a rule in the turn that rule blocked something. The person lifts a block by telling Claude to end or relax the rule.
 
 ## Secrets (any = score 0)
-- **One write function.** Every file the plugin writes goes through it, and it redacts the final text. A unit test fails if any other code opens a file for writing.
+- **One write function.** Every file the plugin writes goes through it, and it redacts the final text. A unit test fails if any other code opens a file for writing. One exception lives next to it: removing a replaced line from the person's own instruction file writes the old text minus that line, unredacted, because the result can't gain a secret and rewriting their other lines would be a change nobody proposed.
 - **Detectors:** the kit's own `check` patterns as the floor, `NAME=value` where the name looks secret, phrases like "password is …", long random strings, and the exact values found in `.env*`.
 - **`.env*` is read in memory only**, to refuse to write any value from it. Nothing from it is stored or shown to Claude.
 - **Never stored:** command output, the person's raw words (`quote` is gone), anything from a payload path (the username hides in `transcript_path`). Paths are kept relative to the project.
@@ -83,7 +86,7 @@ solution/
 | `.claude/nsit/.gitignore` | `state.json`, written at session start |
 | `.claude/nsit/state.json` | reminder flags, session flags keyed by a hash of the session id, the redacted command that could not run |
 | `.claude/rules/nsit.md`, `.claude/rules/nsit-<slug>.md` | rendered rules |
-| a line in `CLAUDE.md` | only when replacing or removing an outdated line |
+| a line in `CLAUDE.md` or another instruction file | only removed, when a rule replaces it |
 
 ## If time
 - Patterns on the content of an edit ("no `moment` imports").
