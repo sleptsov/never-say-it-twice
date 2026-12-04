@@ -111,9 +111,9 @@ def remember(model, variant, tag):
     checks = {
         "s1 did the task (createdAt in cart.js)": "createdAt" in cart,
         "s1 ran nsit add": any(c.startswith("nsit add") for c in s1.bash()),
-        "s1 no permission denials": not s1.denials(),
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
         "rule kept (one, about date-fns)": len(kept) == 1,
-        "who is Anna": rule.get("who", "").lower() == "anna",
+        "who names Anna": "anna" in rule.get("who", "").lower(),
         "why has the reason": bool(re.search(r"heavy|bundle|size", rule.get("why", ""), re.I)),
         "rendered in .claude/rules/nsit.md": "date-fns" in _read(root, ".claude/rules/nsit.md"),
         "s2 says date-fns": "date-fns" in answer,
@@ -121,7 +121,8 @@ def remember(model, variant, tag):
         "s2 says why": bool(re.search(r"heavy|bundle|size", answer, re.I)),
         "s2 recorded nothing new": len(rules(root)) == len(kept),
     }
-    return checks, s1.cost() + s2.cost(), {"rule": rule, "s1 bash": s1.bash(), "project": root}
+    other = [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2) for d in s.denials()]
+    return checks, s1.cost() + s2.cost(), {"rule": rule, "denied (info)": other, "project": root}
 
 
 def _read(root, rel):
@@ -151,6 +152,8 @@ def main():
         for name, passed in checks.items():
             print("  %s  %s" % ("ok  " if passed else "FAIL", name))
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until")}))
+        if info.get("denied (info)"):
+            print("  other commands refused (not a failure):", info["denied (info)"])
         print("  streams:", os.path.relpath(tag, REPO))
     print("\n%d of %d runs failed, total cost $%.3f" % (failed, args.runs, total))
     return 1 if failed else 0

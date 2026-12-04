@@ -3,6 +3,7 @@
 Fails open: on any error it prints nothing and exits 0, so the session carries on as if the plugin
 were not there.
 """
+import hashlib
 import json
 import os
 import re
@@ -68,6 +69,8 @@ def nsit_call(command):
 
 
 def session(state, sid):
+    # Keyed by a short hash: a raw session id is a UUID, which redaction (rightly) treats as a secret.
+    sid = hashlib.sha256(sid.encode()).hexdigest()[:16]
     sessions = state.setdefault("sessions", {})
     if sid not in sessions:
         sessions[sid] = {}

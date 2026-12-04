@@ -1,6 +1,7 @@
 """Hook contract: real payloads captured in step 0 go into hook.py, and we check what comes out."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -148,6 +149,17 @@ def test_stop_is_quiet_after_the_rule_was_recorded(project):
     assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project) is None
 
 
+def test_state_survives_real_session_ids(project):
+    """Session ids are UUIDs, which redaction treats as secrets; the state must still find its session."""
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    up = payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="from now on use pnpm")
+    assert re.fullmatch(r"[0-9a-f-]{36}", up["session_id"])
+    run("UserPromptSubmit", up, project)
+    stop = payload("write-path-and-stop/Stop-1.json", project, session_id=up["session_id"])
+    assert run("Stop", stop, project)["decision"] == "block"
+    assert "[redacted]" not in (project / ".claude" / "nsit" / "state.json").read_text()
+
+
 def test_stop_is_quiet_without_a_cue(project):
     run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
     assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, session_id="s3"), project) is None
@@ -176,7 +188,8 @@ def test_without_project_dir_the_hook_finds_the_root_from_a_subfolder(project):
     out = subprocess.run([sys.executable, "-B", os.path.join(SOLUTION, "nsit", "hook.py"), "UserPromptSubmit"],
                          input=json.dumps(data), capture_output=True, text=True, env=env)
     assert "nsit add" in out.stdout
-    assert json.loads((project / ".claude" / "nsit" / "state.json").read_text())["sessions"]["s9"]["cue"] is True
+    sessions = json.loads((project / ".claude" / "nsit" / "state.json").read_text())["sessions"]
+    assert list(sessions.values()) == [{"cue": True}]
     assert not (sub / ".claude").exists()
 
 
