@@ -459,3 +459,10 @@ def test_written_lines_kept_for_a_block_do_not_count_against_the_cap(project):
     for i in range(cli.GLOBAL_CAP):
         code, out = nsit(project, ["add"], "text: Rule number %d about topic%d\nwhy: x\nnew: yes\n" % (i, i))
         assert code == 0, out
+
+
+@pytest.mark.parametrize("command,fields", [("add", "text: Use pnpm\nwhy: x\n"), ("enforce", "rule: Use pnpm\ncommands: npm install\nwhy: x\n")])
+def test_an_email_is_never_kept_as_who(project, command, fields):
+    code, out = nsit(project, [command], fields + "who: someone@example.com\n")
+    assert code == 0, out
+    assert ledger_rules(project)[0]["who"] == "Test Person" and "@" not in (project / ".claude" / "nsit" / "ledger.json").read_text()

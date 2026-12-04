@@ -86,7 +86,10 @@ def split_paths(root, value):
 
 
 def person(root, who):
-    return who if who and who.lower() not in NOT_A_NAME else ledger.git_user(root) or "unknown"
+    """A name. Seen live: Claude gave the account's email address, which a committed ledger must not keep."""
+    if not who or who.lower() in NOT_A_NAME or "@" in who:
+        who = ledger.git_user(root)
+    return who if who and "@" not in who else "unknown"
 
 
 def blocked_this_turn(root, data, ids):
