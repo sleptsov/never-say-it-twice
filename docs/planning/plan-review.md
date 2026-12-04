@@ -241,3 +241,7 @@ The layers are right. Changes:
 3. **May the plugin read `.env*` values in memory**, only to refuse to store them? I recommend yes, explained in the README. Without it a plain-word `.env` value can leak.
 4. **Global rules in `.claude/rules/nsit.md`, or a managed block inside `CLAUDE.md`?** I recommend the rules file: less code, nothing of ours inside a human's file. The cost: someone who opens only `CLAUDE.md` sees an old line removed and has to look in `.claude/rules/` for the new one.
 5. **GitHub owner/repo, and when will you push?** The install test needs it by Monday. Saturday is better.
+
+## Outcome (2026-12-04, Gate 2)
+
+Questions 1 to 4 were decided as recommended. Edits P1 to P8 and D1 to D13 are applied to `plan.md` and `draft-v2.md`; the decisions are listed under `## Decisions` in `plan.md`. Still open: how the final round is run (question 1 has not been put to the organisers by me), and the repo name and push date (the GitHub owner is `sleptsov`).

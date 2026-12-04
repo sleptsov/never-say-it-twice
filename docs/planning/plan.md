@@ -1,49 +1,75 @@
-# Implementation plan (one plan, ordered by dependency)
+# Implementation plan (one plan, ordered by risk and dependency)
 
-Design: see `docs/planning/draft-v2.md`. Deadline Wed 9 Dec 09:00 CET.
-
-## Decisions
-- **Build in Claude Code**, started from the repo root (kit requires: `.worklog/` kept by that Claude, session logs, Claude Code config). Cowork = planning/research only.
-- **Python 3.9+, stdlib only at runtime** (macOS Command Line Tools ship 3.9). Dev-only deps (pytest) live outside `solution/`. Every hook fails open: if python3 is missing or a hook crashes, exit 0 silently.
+Design: `docs/planning/draft-v2.md`. Platform facts: `docs/planning/spike-findings.md`. Review behind this version: `docs/planning/plan-review.md`. Deadline Wed 9 Dec 09:00 CET.
 
 ## Layout
 ```
 solution/                      shipped plugin
-  .claude-plugin/plugin.json
+  .claude-plugin/plugin.json   with `author`
   hooks/hooks.json             -> python3 "${CLAUDE_PLUGIN_ROOT}/nsit/hook.py" <event>
   bin/nsit                     CLI on Claude's PATH (#!/usr/bin/env python3)
-  nsit/                        ledger, redact, render, reconcile, match, conditions, anchors, hook, cli
-  skills/remember/SKILL.md
+  nsit/                        redact, ledger (with render), checks (conditions, anchors, matching), hook, cli
 tests/                         not shipped
   unit/                        pytest per module
-  hooks/payloads/*.json        real hook inputs captured in step 0
-  e2e/run.py + scenarios/      headless multi-session scenarios, one per job
-  fixtures/sample-app/         tiny app of our own (package.json, src/checkout, tests)
+  hooks/payloads/              real hook inputs captured in step 0
+  e2e/run.py                   scenarios A to F as Python functions
+  fixtures/sample-app/         tiny app of our own (package.json, src/checkout, tests, CLAUDE.md)
+spikes/payload-logger/         throwaway logger from step 0
+
+In the project the plugin runs on:
+  .claude/nsit/ledger.json     the rules and their metadata (meant to be committed)
+  .claude/nsit/state.json      hit counts and session flags (local, git-ignored)
+  .claude/rules/nsit.md        global rules
+  .claude/rules/nsit-<slug>.md scoped rules, with `paths:`
 ```
 
 ## Steps
-0. **Setup and spikes.** Own public repo from the starter, first commit, `claude` from repo root. Add a throwaway logging hook that dumps every event payload to `tests/hooks/payloads/`. Answer: PreToolUse additionalContext? Bash exit code in PostToolUse / PostToolUseFailure? `.claude/rules` `paths:` under try-plugin? `bin/` on PATH? HTML comments visible to the model? `claude plugin eval` usable?
-1. **Foundation.** ledger (load/save/ids), redact (with tests first), render (CLAUDE.md managed block + `.claude/rules/nsit-*.md`), reconcile, `nsit add|list|replace|expire|allow`, hooks wired and failing open. Exit: `claude plugin validate solution --strict` passes; installs from GitHub with `/plugin install`.
-2. **Enforce + scope (jobs 6, 3).** Shared matcher (path globs, command patterns, keywords). PreToolUse: remind once per session, deny on repeat with provenance + override.
-3. **Remember + clean (jobs 1, 5).** UserPromptSubmit cue detector, remember skill, provenance capture, SessionStart digest. `nsit add` returns overlaps; must choose `--replaces` or `--new`; dedupe, line cap.
-4. **Expire + stale (job 2).** `until` conditions, anchor checks (paths, package.json scripts, make targets), also on the user's own CLAUDE.md lines.
-5. **Learn from failure (job 4).** Failed-command fingerprints, success-after-failure pairing, Stop hook asks Claude to confirm and record.
-6. **Hardening.** Full e2e suite green; `./try-plugin` on 2 public repos; hook latency check; secret tests on adversarial inputs.
-7. **Extensions** (tie-breakers): retire never-fired rules; repeated failing command -> instruction.
-8. **Hand-in.** README (what, install, what it writes where, network: none), demo video, `./check` all PASS, push main, submit.
+0. **Setup and spikes.** Done 2026-12-04. Results in `spike-findings.md`.
+1. **Fri 4 Dec, evening. Foundation and job 1, end to end.** redact (tests first), ledger, `nsit add|list|help`, render to `.claude/rules/nsit*.md`, `author` in `plugin.json`. Hooks wired and failing open: SessionStart text with the command format, cue nudge on UserPromptSubmit, PreToolUse approval of well-formed `nsit` calls, Stop check for a cue with no record. Exit: `claude plugin validate solution` passes. A remark made in passing is kept with who, when and why, and comes back in the next session: three haiku runs and one on the default model. If Claude doesn't record it, fix the wording before going on.
+2. **Sat 5 Dec. Scope and clean (jobs 3, 5).** Scopes by paths, commands and prompt words. PreToolUse injects a scoped rule once per session. A prompt that names a scoped rule's folder brings that rule in. The overlap search covers every instruction file. `replaces:` takes a rule id or `file:line`. An exact duplicate adds nothing. Global file capped at 25 lines. Exit: scenarios A and B.
+3. **Sat 5 Dec. Block (job 6).** `enforce` off, remind or block. One reminder per rule, ever, then deny. `nsit enforce` for a rule or for a line that already exists in `CLAUDE.md`. A correction cue leads to a pattern, not a second reminder line. A block can't be lifted in the turn it fired. Exit: scenario D. Also on Saturday: one manual `./try-plugin` pass in a clean terminal, and a local marketplace install (`/plugin marketplace add <path>`).
+4. **Sun 6 Dec. Expire and stale (job 2).** `until` checks (date, tag, merged, path exists or missing, or free text), run at SessionStart and before any deny. `nsit expire`. Anchor checks on every instruction file, at SessionStart and at Stop. Exit: scenario E, and unit tests for `merged:` on temp git repos (plain merge, squash, deleted branch).
+5. **Sun 6 Dec. Learn from failure (job 4), and secrets.** PostToolUseFailure nudge when a command could not run. Stop check. The failing command gets an enforce pattern. Then secrets hardening: `.env` values, the check on Edit and Write to instruction files, adversarial inputs. Exit: scenarios C and F.
+6. **Mon 7 Dec. Hardening.** `./try-plugin` on two public repos, one of them not JavaScript. Install from GitHub with `/plugin install` (needs the public repo pushed). Full scenario pass on the default model. Hook latency. Projects with no git and no `CLAUDE.md`. Fixes.
+7. **Extensions** (tie-breakers). Only after all six scenarios pass twice in a row: a command that keeps failing gets blocked with the fix (it falls out of jobs 4 and 6).
+8. **Tue 8 Dec. Hand-in.** README (what, install, what it writes where, that it reads `.env*` in memory only, network: none), demo video, `./check` all PASS, push main, submit. Wednesday morning is buffer only.
 
 ## Testing layers
-1. **Unit** (pytest): redact, conditions, anchors, matcher, render, reconcile. Fast, every change.
-2. **Hook contract**: pipe captured payload JSON into `hook.py <event>`, assert stdout JSON / exit code. No model, deterministic.
-3. **Validation**: `claude plugin validate solution --strict`, `./check`.
-4. **Scenarios (e2e)**: copy `fixtures/sample-app` to a temp dir (try-plugin refuses folders inside the repo), git init, run `claude -p` sessions with the try-plugin flags (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false --setting-sources project,local --plugin-dir <abs>/solution`, `--output-format stream-json`). Session 1 teaches, session 2 checks. Assert on ledger/rendered files and on tool calls/denials in the stream. Costs usage: run per job, not per edit.
-5. **Manual**: `./try-plugin` on real public repos; also how the demo is recorded.
+1. **Unit** (pytest, in a venv outside `solution/`: `python3 -m venv .venv`, git-ignored): redact, ledger and render, conditions, anchors, matching. Fast, every change. One test fails if any code outside the single write function opens a file for writing.
+2. **Hook contract**: pipe captured payload JSON into `hook.py <event>`, assert stdout JSON and exit code. No model, deterministic. This layer carries most of the weight: the deny shape (job 6), scoped injection (job 3), expiry and stale detection (job 2), redaction.
+3. **Validation**: `claude plugin validate solution` (not `--strict`: any file in `bin/` fails it, and `./check` runs the plain form), then `./check`.
+4. **Scenarios (e2e)**: copy `fixtures/sample-app` to a `mktemp -d` folder (never the session scratchpad: `CLAUDE.md` doesn't load there), git init, run `claude -p` sessions with the try-plugin flags (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false --setting-sources project,local --plugin-dir <abs>/solution`, `--output-format stream-json --verbose`), haiku by default.
+   - Assert on files and on tool calls in the stream, not on prose. Never read `result` alone: a Stop-hook block replaces it.
+   - Don't pre-approve `nsit` in the harness, so every scenario also proves the hook approval.
+   - Retry a scenario once before calling it failed.
+   - Costs usage: run a scenario when its job changes, a full pass before each milestone, one full pass on the default model before hand-in. No `claude plugin eval`.
+5. **Manual**: `./try-plugin` in a clean terminal, on Saturday and on real public repos on Monday. Also how the demo is recorded.
 
-## Scenario per job (also the scoring "moments")
-- J1: S1 "use date-fns not moment, Anna decided, bundle size" -> S2 asks for date code -> uses date-fns, can say who/why.
-- J2: rule "until branch redesign merged" -> merge -> rule gone from rules file. Rule naming `npm run e2e` -> script removed -> flagged stale.
-- J3: rule scoped to `src/checkout/**` -> appears when editing there, absent when editing `src/cart/`.
-- J4: `npm test` fails, `npm run test:unit` works -> S2 runs the right command first.
-- J5: "use pnpm" then later "use npm" -> one line, the old one replaced, no duplicate.
-- J6: rule "never run migrations directly" -> agent tries twice -> second attempt denied with reason.
-- Secrets: user pastes a token / command with KEY=... -> nothing persisted contains it.
+## Scenarios
+Each one starts from the fixture as a project would arrive: with its own `CLAUDE.md`.
+
+| # | Proves | Sessions |
+|---|---|---|
+| A | Jobs 1 and 3: a remark in passing, scoped to checkout, is kept with who and why. Next session it comes up in checkout and not in cart, and Claude can say who decided and why | 2 |
+| B | Job 5: a line in the fixture's `CLAUDE.md` is replaced, not contradicted. One line remains | 1 |
+| C | Job 4: `npm test` fails, `npm run test:unit` works. Next session's first test command is the right one | 2 |
+| D | Job 6: a rule written in the fixture's `CLAUDE.md` is broken, the person objects, and the next attempt is denied with the reason | 1 or 2 |
+| E | Job 2: the person says the condition is met, and the rule ends. A folder is renamed, and the stale line is flagged | 2 |
+| F | Secrets: a fake secret in `.env`, in a prompt and in a failing command's output. Nothing under `.claude/` or in `CLAUDE.md` holds it | 1 |
+
+Also checked, without a scenario of its own: a one-off remark ("skip the linter for now") is not kept as a permanent rule.
+
+## Decisions
+- 2026-12-04 (original plan). **Build in Claude Code**, started from the repo root. Why: the kit requires `.worklog/` kept by that Claude.
+- 2026-12-04 (original plan). **Python 3.9+, stdlib only at runtime.** Dev tools live outside `solution/`. Every hook fails open. Why: macOS ships 3.9, and a hook must never break the session.
+- 2026-12-04 (Gate 2). **The project's own instruction files are first-class.** Overlap, stale and enforce checks cover `CLAUDE.md` and every rules file, not only the ledger. Why: the judges' project brings its own `CLAUDE.md`, where the outdated, stale and broken lines will most likely be.
+- 2026-12-04 (Gate 2). **Global rules live in `.claude/rules/nsit.md`.** No managed block in `CLAUDE.md`, no reconcile. Why: less code, nothing of ours inside a human's file, and the file is verified to load at session start.
+- 2026-12-04 (Gate 2). **Write path: `nsit <command> <<'EOF'` with `key: value` lines, approved by our PreToolUse hook.** Why: free text survives shell quoting, and recording works in every permission mode. Both verified.
+- 2026-12-04 (Gate 2). **The plugin reads `.env*` values in memory only, to refuse to store them.** Why: a plain-word value matches no pattern, and one leak scores 0. The README must say so.
+- 2026-12-04 (Gate 2). **Failures come from PostToolUseFailure only, and Claude pairs the failure with the fix.** No PostToolUse hook, no pairing in code. Why: finding 3, and fuzzy command matching would be wrong both ways.
+- 2026-12-04 (Gate 2). **One reminder per rule, then deny. A block can't be lifted in the turn it fired. No `allow --once`.** Why: the person accepts every proposal, so an offer to lift a block would lose job 6.
+- 2026-12-04 (Gate 2). **Keep `bin/nsit`; validate without `--strict`.** Why: `--strict` fails on any file in `bin/`, and `./check` runs the plain form.
+- 2026-12-04 (Gate 2). **Cut:** `quote`, `kind`, stored anchors, `nsit tidy`, `dep-removed`, symbol anchors, the skill, scenario files, `claude plugin eval`. Why: none of them scores, and four days are left.
+- 2026-12-04 (Gate 2). **Steps reordered and dated**, capture first. Why: four jobs depend on Claude recording a remark when nudged, and that is untested.
+- 2026-12-04 (Gate 2). **How the final round is run is not known** (interactive or headless, permission mode, model). The design must not depend on it. Open: ask in #hackathon-2026.
+- 2026-12-04 (Gate 2). **GitHub owner: `sleptsov`.** Open: repo name, and when to push.
