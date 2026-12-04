@@ -25,12 +25,12 @@ In the project the plugin runs on:
 
 ## Steps
 0. **Setup and spikes.** Done 2026-12-04. Results in `spike-findings.md`.
-1. **Fri 4 Dec, evening. Foundation and job 1, end to end.** redact (tests first), ledger, `nsit add|list|help`, render to `.claude/rules/nsit*.md`, `author` in `plugin.json`. Hooks wired and failing open: SessionStart text with the command format, cue nudge on UserPromptSubmit, PreToolUse approval of well-formed `nsit` calls, Stop check for a cue with no record. Exit: `claude plugin validate solution` passes. A remark made in passing is kept with who, when and why, and comes back in the next session: three haiku runs and one on the default model. If Claude doesn't record it, fix the wording before going on.
+1. **Fri 4 Dec, evening. Foundation and job 1, end to end.** redact (tests first), ledger, `nsit add|list|help`, render to `.claude/rules/nsit*.md`, `author` in `plugin.json`. Hooks wired and failing open: SessionStart text with the command format, cue nudge on UserPromptSubmit, PreToolUse approval of well-formed `nsit` calls, Stop check for a cue with no record. Exit: `claude plugin validate solution` passes. A remark made in passing is kept with who, when and why, and comes back in the next session: three haiku runs and one on Opus 5.5. If Claude doesn't record it, fix the wording before going on.
 2. **Sat 5 Dec. Scope and clean (jobs 3, 5).** Scopes by paths, commands and prompt words. PreToolUse injects a scoped rule once per session. A prompt that names a scoped rule's folder brings that rule in. The overlap search covers every instruction file. `replaces:` takes a rule id or `file:line`. An exact duplicate adds nothing. Global file capped at 25 lines. Exit: scenarios A and B.
 3. **Sat 5 Dec. Block (job 6).** `enforce` off, remind or block. One reminder per rule, ever, then deny. `nsit enforce` for a rule or for a line that already exists in `CLAUDE.md`. A correction cue leads to a pattern, not a second reminder line. A block can't be lifted in the turn it fired. Exit: scenario D. Also on Saturday: one manual `./try-plugin` pass in a clean terminal, and a local marketplace install (`/plugin marketplace add <path>`).
 4. **Sun 6 Dec. Expire and stale (job 2).** `until` checks (date, tag, merged, path exists or missing, or free text), run at SessionStart and before any deny. `nsit expire`. Anchor checks on every instruction file, at SessionStart and at Stop. Exit: scenario E, and unit tests for `merged:` on temp git repos (plain merge, squash, deleted branch).
 5. **Sun 6 Dec. Learn from failure (job 4), and secrets.** PostToolUseFailure nudge when a command could not run. Stop check. The failing command gets an enforce pattern. Then secrets hardening: `.env` values, the check on Edit and Write to instruction files, adversarial inputs. Exit: scenarios C and F.
-6. **Mon 7 Dec. Hardening.** `./try-plugin` on two public repos, one of them not JavaScript. Install from GitHub with `/plugin install` (needs the public repo pushed). Full scenario pass on the default model. Hook latency. Projects with no git and no `CLAUDE.md`. Fixes.
+6. **Mon 7 Dec. Hardening.** `./try-plugin` on two public repos, one of them not JavaScript. Install from GitHub with `/plugin install never-say-it-twice --marketplace sleptsov/never-say-it-twice`. Full scenario pass on Opus 5.5. Hook latency. Projects with no git and no `CLAUDE.md`. Fixes.
 7. **Extensions** (tie-breakers). Only after all six scenarios pass twice in a row: a command that keeps failing gets blocked with the fix (it falls out of jobs 4 and 6).
 8. **Tue 8 Dec. Hand-in.** README (what, install, what it writes where, that it reads `.env*` in memory only, network: none), demo video, `./check` all PASS, push main, submit. Wednesday morning is buffer only.
 
@@ -42,7 +42,7 @@ In the project the plugin runs on:
    - Assert on files and on tool calls in the stream, not on prose. Never read `result` alone: a Stop-hook block replaces it.
    - Don't pre-approve `nsit` in the harness, so every scenario also proves the hook approval.
    - Retry a scenario once before calling it failed.
-   - Costs usage: run a scenario when its job changes, a full pass before each milestone, one full pass on the default model before hand-in. No `claude plugin eval`.
+   - Costs usage: run a scenario when its job changes, a full pass before each milestone, one full pass on Opus 5.5 before hand-in. No `claude plugin eval`.
 5. **Manual**: `./try-plugin` in a clean terminal, on Saturday and on real public repos on Monday. Also how the demo is recorded.
 
 ## Scenarios
@@ -71,5 +71,6 @@ Also checked, without a scenario of its own: a one-off remark ("skip the linter 
 - 2026-12-04 (Gate 2). **Keep `bin/nsit`; validate without `--strict`.** Why: `--strict` fails on any file in `bin/`, and `./check` runs the plain form.
 - 2026-12-04 (Gate 2). **Cut:** `quote`, `kind`, stored anchors, `nsit tidy`, `dep-removed`, symbol anchors, the skill, scenario files, `claude plugin eval`. Why: none of them scores, and four days are left.
 - 2026-12-04 (Gate 2). **Steps reordered and dated**, capture first. Why: four jobs depend on Claude recording a remark when nudged, and that is untested.
-- 2026-12-04 (Gate 2). **How the final round is run is not known** (interactive or headless, permission mode, model). The design must not depend on it. Open: ask in #hackathon-2026.
-- 2026-12-04 (Gate 2). **GitHub owner: `sleptsov`.** Open: repo name, and when to push.
+- 2026-12-04 (Gate 2). **How the final round is run is not known** (interactive or headless, permission mode, model). The design must not depend on it.
+- 2026-12-04. **Test on Opus 5.5:** the full scenario passes before milestones and before hand-in use Opus 5.5; day-to-day scenario runs use haiku. Why: the owner's decision; how the final round is run is still unknown.
+- 2026-12-04. **Public repo `sleptsov/never-say-it-twice`**, pushed from `main`; the starter is kept as remote `upstream`. Commits push as we go. Why: the name matches the plugin and the marketplace, so the install line is `/plugin install never-say-it-twice --marketplace sleptsov/never-say-it-twice`.
