@@ -1,0 +1,24 @@
+{
+  "session_id": "f09b415a-233b-45ac-9003-f6da83777578",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/f09b415a-233b-45ac-9003-f6da83777578.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "49af0a8b-4f9b-4235-8c05-2243777d469c",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "<HOME>/nsit-spike-tmp/src/new/a.js",
+    "content": "module.exports = 1;\n"
+  },
+  "tool_use_id": "toolu_01DqHiMH3gHfcNdwRmwgSHw9",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

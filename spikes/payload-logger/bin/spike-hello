@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "spike-hello from plugin bin"

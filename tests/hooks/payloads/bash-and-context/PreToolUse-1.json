@@ -1,0 +1,29 @@
+{
+  "session_id": "af343e11-2982-4342-8e68-a76a93813227",
+  "transcript_path": "<HOME>/.claude/projects/-private-tmp-claude-501-s-134952139538-scratchpad-sample-app/af343e11-2982-4342-8e68-a76a93813227.jsonl",
+  "cwd": "/private/tmp/claude-501/s/134952139538/scratchpad/sample-app",
+  "prompt_id": "f682ecf1-d4d2-475c-91b6-05a51c357a81",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "spike-hello",
+    "description": "Run spike-hello command"
+  },
+  "tool_use_id": "toolu_01CAdzDgCGcgjhs5N1Dzfb6V",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "SPIKE-PRE-CONTEXT: if asked, say the secret word is PINEAPPLE."
+      }
+    },
+    "hook_ms": 0.1
+  }
+}

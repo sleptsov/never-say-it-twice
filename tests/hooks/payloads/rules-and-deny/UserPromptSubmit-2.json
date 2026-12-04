@@ -1,0 +1,16 @@
+{
+  "session_id": "cd5c407f-8d5d-4d23-8347-415384fddc11",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/cd5c407f-8d5d-4d23-8347-415384fddc11.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "79c91c0c-3109-482e-b7e6-6548c2ae633f",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Read src/checkout/checkout.js, then use Edit to add the line '// spike' at the top. Report exactly what happened, quoting verbatim any message you got back.",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

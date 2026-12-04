@@ -1,0 +1,22 @@
+{
+  "session_id": "f41991fa-2949-4ecd-816a-1c7d1ae74e57",
+  "transcript_path": "<HOME>/.claude/projects/-private-tmp-claude-501-s-134952139538-scratchpad-sample-app/f41991fa-2949-4ecd-816a-1c7d1ae74e57.jsonl",
+  "cwd": "/private/tmp/claude-501/s/134952139538/scratchpad/sample-app",
+  "prompt_id": "d78050d1-8cf3-411f-b858-44e85a91cad9",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "NONE",
+  "background_tasks": [],
+  "session_crons": [],
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

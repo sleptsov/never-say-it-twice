@@ -1,0 +1,34 @@
+{
+  "session_id": "f09b415a-233b-45ac-9003-f6da83777578",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/f09b415a-233b-45ac-9003-f6da83777578.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "49af0a8b-4f9b-4235-8c05-2243777d469c",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "<HOME>/nsit-spike-tmp/src/checkout/checkout.js"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "<HOME>/nsit-spike-tmp/src/checkout/checkout.js",
+      "content": "const TAX = 0.2;\nfunction subtotal(cart) { return cart.items.reduce((s, i) => s + i.price * i.qty, 0); }\nfunction total(cart) { return Math.round(subtotal(cart) * (1 + TAX) * 100) / 100; }\nmodule.exports = { subtotal, total };\n",
+      "numLines": 5,
+      "startLine": 1,
+      "totalLines": 5
+    }
+  },
+  "tool_use_id": "toolu_015qG5objBtsSTmQzSk3s29D",
+  "duration_ms": 4,
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

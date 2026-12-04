@@ -1,0 +1,27 @@
+{
+  "session_id": "af343e11-2982-4342-8e68-a76a93813227",
+  "transcript_path": "<HOME>/.claude/projects/-private-tmp-claude-501-s-134952139538-scratchpad-sample-app/af343e11-2982-4342-8e68-a76a93813227.jsonl",
+  "cwd": "/private/tmp/claude-501/s/134952139538/scratchpad/sample-app",
+  "prompt_id": "f682ecf1-d4d2-475c-91b6-05a51c357a81",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "npm run test:unit",
+    "description": "Run npm test:unit script"
+  },
+  "tool_use_id": "toolu_019TpMzxwx5owMCdGijV4UY8",
+  "error": "Exit code 1\n\n> sample-app@0.1.0 test:unit\n> node --test tests/\n\nTAP version 13\n# node:internal/modules/cjs/loader:1404\n#   throw err;\n#   ^\n# Error: Cannot find module '/private/tmp/claude-501/s/134952139538/scratchpad/sample-app/tests'\n#     at Function._resolveFilename (node:internal/modules/cjs/loader:1401:15)\n#     at defaultResolveImpl (node:internal/modules/cjs/loader:1057:19)\n#     at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1062:22)\n#     at Function._load (node:internal/modules/cjs/loader:1211:37)\n#     at TracingChannel.traceSync (node:diagnostics_channel:322:14)\n#     at wrapModuleLoad (node:internal/modules/cjs/loader:235:24)\n#     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)\n#     at node:internal/main/run_main_module:36:49 {\n#   code: 'MODULE_NOT_FOUND',\n#   requireStack: []\n# }\n# Node.js v22.16.0\n# Subtest: tests\nnot ok 1 - tests\n  ---\n  duration_ms: 19.014\n  type: 'test'\n  location: '/private/tmp/claude-501/s/134952139538/scratchpad/sample-app/tests:1:1'\n  failureType: 'testCodeFailure'\n  exitCode: 1\n  signal: ~\n  error: 'test failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 21.699417",
+  "is_interrupt": false,
+  "duration_ms": 127,
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

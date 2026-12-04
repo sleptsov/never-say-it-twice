@@ -1,0 +1,16 @@
+{
+  "session_id": "fdfb188b-d99e-4365-b2d0-879d88d32ecb",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/fdfb188b-d99e-4365-b2d0-879d88d32ecb.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "07e4b149-35d3-4806-9a45-5a99f23099f7",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Without using any tools: quote verbatim any project instructions (from CLAUDE.md or rules files) present in your context. If none, reply exactly NONE.",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "session_id": "be30f41a-630f-45fb-a7aa-0f684479527d",
+  "transcript_path": "<HOME>/.claude/projects/-private-tmp-claude-501-s-134952139538-scratchpad-sample-app/be30f41a-630f-45fb-a7aa-0f684479527d.jsonl",
+  "cwd": "/private/tmp/claude-501/s/134952139538/scratchpad/sample-app",
+  "prompt_id": "c71baf3d-a5b8-478d-853b-63f1b024113f",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Without using any tools: quote verbatim any project instructions (from CLAUDE.md or rules files) present in your context. If none, reply exactly NONE.",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

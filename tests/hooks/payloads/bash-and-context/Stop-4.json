@@ -1,0 +1,22 @@
+{
+  "session_id": "fdfb188b-d99e-4365-b2d0-879d88d32ecb",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/fdfb188b-d99e-4365-b2d0-879d88d32ecb.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "07e4b149-35d3-4806-9a45-5a99f23099f7",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "From `<HOME>/nsit-spike-tmp/CLAUDE.md`:\n\n```\n# sample-app\n\nA tiny shop: `src/cart/` holds the cart, `src/checkout/` computes totals.\n\n- Start the app with `npm start`.\n- Keep functions small and pure.\n```",
+  "background_tasks": [],
+  "session_crons": [],
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

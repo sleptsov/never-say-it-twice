@@ -1,0 +1,16 @@
+{
+  "session_id": "f09b415a-233b-45ac-9003-f6da83777578",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/f09b415a-233b-45ac-9003-f6da83777578.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "prompt_id": "49af0a8b-4f9b-4235-8c05-2243777d469c",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Step 1: say which CODEWORD- tokens are in your context right now (other than in this message). Step 2: Read src/checkout/checkout.js, then say which CODEWORD- tokens you now see. Step 3: Read src/cart/cart.js, same question. Step 4: Read tests/checkout.test.js, same question. Step 5: Write a new file src/new/a.js containing 'module.exports = 1;', same question. Finally list all CODEWORD- tokens and where each came from.",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

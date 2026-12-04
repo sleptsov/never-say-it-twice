@@ -1,0 +1,10 @@
+{
+  "name": "sample-app",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "jest",
+    "test:unit": "node --test",
+    "start": "node src/index.js"
+  }
+}

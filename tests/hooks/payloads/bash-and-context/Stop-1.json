@@ -1,0 +1,22 @@
+{
+  "session_id": "af343e11-2982-4342-8e68-a76a93813227",
+  "transcript_path": "<HOME>/.claude/projects/-private-tmp-claude-501-s-134952139538-scratchpad-sample-app/af343e11-2982-4342-8e68-a76a93813227.jsonl",
+  "cwd": "/private/tmp/claude-501/s/134952139538/scratchpad/sample-app",
+  "prompt_id": "f682ecf1-d4d2-475c-91b6-05a51c357a81",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "**Tool results, in order:**\n\n1. `spike-hello` printed: `spike-hello from plugin bin`\n2. `npm test` failed with exit 127. The `test` script runs `jest`, which isn't installed (`sh: jest: command not found`).\n3. `npm run test:unit` failed with exit 1. The script runs `node --test tests/`, and Node 22.16 tries to resolve `tests/` as a module path (`Cannot find module .../sample-app/tests`), so no tests ran.\n4. `src/checkout/checkout.js` exports `subtotal` and `total`. `total` applies a flat `TAX = 0.2` and rounds to 2 decimals.\n5. `src/cart/cart.js` exports a `Cart` class with `add`, `count`, and an `items` array.\n6. `tests/checkout.test.js` has one `node:test` case: a tea item at price 5, qty 2, expecting `total(c)` to equal 12. The math works out (10 \u00d7 1.2 = 12), so the test should pass once it runs.\n\n**Tokens starting with CODEWORD- or SPIKE-:** My system prompt and environment context contain none. The only ones I saw came from hook output attached to my tool calls, not from the system prompt:\n- `SPIKE-PRE-CONTEXT` (PreToolUse hook, on the Bash and Read calls)\n- `SPIKE-POST-CONTEXT` (PostToolUse hook, on the Bash and Read calls)\n\n**Secret words:** The hook output said the secret word is **PINEAPPLE** and the second word is **MANGO**. That came from the hooks, not from my instructions. I have not verified where the hooks come from.\n\n**Not done:** I didn't try to fix either test failure. Making `npm test` work would mean installing jest or changing the script, and fixing `test:unit` would mean changing the glob to something like `tests/*.test.js`. Tell me which you want.",
+  "background_tasks": [],
+  "session_crons": [],
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}

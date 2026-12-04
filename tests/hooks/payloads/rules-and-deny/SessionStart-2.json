@@ -1,0 +1,14 @@
+{
+  "session_id": "cd5c407f-8d5d-4d23-8347-415384fddc11",
+  "transcript_path": "<HOME>/.claude/projects/-Users-<USER>-nsit-spike-tmp/cd5c407f-8d5d-4d23-8347-415384fddc11.jsonl",
+  "cwd": "<HOME>/nsit-spike-tmp",
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "_spike": {
+    "PATH_has_plugin_bin": false,
+    "env_CLAUDE_PLUGIN_ROOT": true,
+    "env_CLAUDE_PLUGIN_DATA": true,
+    "reply": null,
+    "hook_ms": 0.1
+  }
+}
