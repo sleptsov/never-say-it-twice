@@ -18,7 +18,7 @@ solution/
 - **Ledger (source of truth):** `.claude/nsit/ledger.json` in the project, meant to be committed. Per rule: id, text, who, when, why, paths[], commands[], words[], until (a check and its text), enforce (off | remind | block), status (active | expired | replaced), replaces. A rule whose line already exists in the project's `CLAUDE.md` also names that file, and is not rendered a second time.
 - **State (local):** `.claude/nsit/state.json`, git-ignored. Which rules have used their one reminder, and per-session flags (rules already injected, a cue with no record, a command that could not run, a rule that blocked in this turn). Old sessions are pruned at SessionStart. The committed ledger never changes because a rule fired.
 - **Rendered files (what Claude reads):** global rules in `.claude/rules/nsit.md` (no frontmatter, loads at session start). Scoped rules in `.claude/rules/nsit-<slug>.md` with `paths:` frontmatter, one file per set of globs. Both are owned whole and regenerated from the ledger on every change. `CLAUDE.md` is changed only to replace or remove an outdated line.
-- **Write path:** Claude runs the CLI with a quoted heredoc of `key: value` lines, so free text needs no shell quoting. The PreToolUse hook approves a well-formed `nsit` call: one command, plain arguments, and a heredoc whose only `EOF` line is the last. Anything else goes through the normal permission prompt. Every call prints what it changed and where.
+- **Write path:** Claude runs the CLI with a quoted heredoc of `key: value` lines, so free text needs no shell quoting. The PreToolUse hook approves a command made only of plain `nsit` calls (joined by newlines, `&&` or `;`; the last call on a line may read a quoted heredoc, which ends at the first line equal to its delimiter). Any other program, expansion or redirection in the same call sends the whole command to the normal permission prompt. Every call prints what it changed and where.
   ```
   nsit add <<'EOF'
   text: Leave src/checkout alone until the redesign is merged
@@ -29,7 +29,7 @@ solution/
   EOF
   ```
 - **LLM decides, code writes:** judgment happens in the live Claude session (no extra API calls); `nsit` enforces format, dedupe, replace-not-append, redaction and size limits.
-- **Hooks write on their own only twice:** to expire a rule whose condition is met (and they say what ended and why), and to update the local state file.
+- **Hooks write on their own only three times:** at session start they create `.claude/nsit/` with a `.gitignore` for the state file (in every project, so the CLI can find the project root); they expire a rule whose condition is met (and say what ended and why); and they update the local state file.
 - **Injected text names its source:** the plugin, and the person behind the rule. In the spike Claude doubted hook text of unknown origin.
 - Hooks fail open, write files atomically (they can run in parallel), and fail soft with no git, no `CLAUDE.md` and non-JavaScript projects.
 
@@ -37,7 +37,7 @@ solution/
 1. **Remember what was agreed, and why.**
    - SessionStart adds a short text: what the plugin is, when to record, and the command format. Record a lasting decision, rule, preference or correction. Give it `until` if it has an end. Don't record an instruction that is only for the current task.
    - UserPromptSubmit: a narrow cue regex (from now on, we agreed, decided, always, never, until, again, I told you) adds a nudge. The session-start text is the main path; the regex is a booster.
-   - Stop: if a cue fired and no `nsit add` ran, block once per session and ask.
+   - Stop: if a strong cue fired (from now on, going forward, we agreed, I told you, did it again, remember that, no longer, switched to…) and no `nsit add` ran, block once per session and ask. Weak cues (decided, always, never, until) only get the nudge: a question like "who decided that?" must not cost a turn.
    - `who` is the person named, else git `user.name`. `when` is today's date. Both are printed in the rule line with the reason: `- Use date-fns, not moment (Anna, 2026-12-04: bundle size).`
    - No digest: global rules load natively. A prompt that names the folder of a scoped rule brings that rule in, so "what did we agree about checkout?" works without touching a file.
 2. **Know when a rule stops applying.**
@@ -80,7 +80,8 @@ solution/
 | Where the plugin writes | What it holds |
 |---|---|
 | `.claude/nsit/ledger.json` | rules and metadata |
-| `.claude/nsit/state.json` | reminder flags, session flags, the redacted command that could not run |
+| `.claude/nsit/.gitignore` | `state.json`, written at session start |
+| `.claude/nsit/state.json` | reminder flags, session flags keyed by a hash of the session id, the redacted command that could not run |
 | `.claude/rules/nsit.md`, `.claude/rules/nsit-<slug>.md` | rendered rules |
 | a line in `CLAUDE.md` | only when replacing or removing an outdated line |
 

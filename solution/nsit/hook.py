@@ -68,6 +68,9 @@ def nsit_calls(command):
         lines.pop()
     subs, i = [], 0
     while i < len(lines):
+        if not lines[i].strip():  # a blank line between calls
+            i += 1
+            continue
         parts = re.split(r" *(?:&&|;) *", lines[i].strip())
         for n, part in enumerate(parts):
             m = _FIRST.match(part)

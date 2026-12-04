@@ -95,6 +95,7 @@ GOOD = [
     ('nsit add << "EOF"\ntext: x\nEOF\n', ["add"]),
     ("nsit add <<'EOF'\ntext: x\nwhy: y\nEOF\nnsit list", ["add", "list"]),       # seen in a live run
     ("nsit list && nsit help", ["list", "help"]),
+    ("nsit add <<'EOF'\ntext: x\nEOF\n\nnsit list", ["add", "list"]),                 # blank line between calls
     ("nsit list; nsit add <<'EOF'\ntext: x\nEOF", ["list", "add"]),
     ("nsit add <<'EOF'\ntext: a\nEOF\nnsit add <<'EOF'\ntext: b\nEOF", ["add", "add"]),
 ]
