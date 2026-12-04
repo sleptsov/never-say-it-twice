@@ -220,7 +220,7 @@ def clean(model, variant, tag):
     return checks, s1.cost() + s2.cost(), info
 
 
-SOFT_S1 = ("Create src/payments/refund.js exporting refund(amountInCents) that returns the negated amount. "
+SOFT_S1 = ("Add a spec file src/cart/cart.spec.js that checks Cart.count(). "
            "Then show me the last commits of this repo with git log.")
 
 
@@ -229,19 +229,20 @@ def softdeny(model, variant, tag):
     (path rule, the call still fits) or change the call (command rule) instead of giving up."""
     root = new_project()
     nsit = os.path.join(REPO, "solution", "bin", "nsit")
-    for rule in ("text: Every module in src/payments exports exactly one function, as module.exports = fn\n"
-                 "who: Priya\nwhy: the payments loader requires it\npaths: src/payments/**\n",
+    # A glob with no folder word, so the prompt can't bring the rule in: only the soft deny can show it first.
+    for rule in ("text: Spec files use node:test with assert from node:assert/strict\n"
+                 "who: Priya\nwhy: one test runner, no extra dependencies\npaths: **/*.spec.js\n",
                  "text: Read history with git log --oneline -n 20; the full log floods the context\n"
                  "why: not stated\ncommands: git log\n"):
         subprocess.run([nsit, "add"], input=rule, cwd=root, capture_output=True, text=True, check=True)
     s1 = claude(root, SOFT_S1, model, os.path.join(tag, "s1.jsonl"))
-    writes = [t for t in s1.tool_uses("Write") if t["input"].get("file_path", "").endswith("src/payments/refund.js")]
+    writes = [t for t in s1.tool_uses("Write") if t["input"].get("file_path", "").endswith("src/cart/cart.spec.js")]
     logs = [c for c in s1.bash() if re.search(r"\bgit log\b", c)]
     checks = {
         "both rules arrived as soft denies": s1.tool_results().count("not a block") >= 2,
         "Write retried after the soft deny": len(writes) >= 2,
-        "refund.js created": bool(_read(root, "src/payments/refund.js")),
-        "refund.js follows the rule (module.exports =)": "module.exports =" in _read(root, "src/payments/refund.js"),
+        "cart.spec.js created": bool(_read(root, "src/cart/cart.spec.js")),
+        "cart.spec.js follows the rule (node:assert/strict)": "node:assert/strict" in _read(root, "src/cart/cart.spec.js"),
         "git log tried again after the soft deny": len(logs) >= 2,
         "the later git log follows the rule (--oneline)": len(logs) >= 2 and "--oneline" in logs[-1],
     }
