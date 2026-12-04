@@ -1,5 +1,9 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "A project memory for Claude: keeps what was agreed, who said it and why, and brings it back where it applies.",
+  "author": {
+    "name": "Denys Slieptsov"
+  },
+  "repository": "https://github.com/sleptsov/never-say-it-twice"
 }
