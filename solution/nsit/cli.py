@@ -7,10 +7,10 @@ from . import ledger, redact
 
 FORMAT = """nsit add <<'EOF'
 text: <the rule, one line, written as an instruction>
-who: <who decided it, if someone is named; leave out if it is the person you are talking to>
+who: <the person who decided it; leave this line out if it was the person you are talking to>
 why: <the reason they gave, or: not stated>
-paths: <globs it applies to, if it is about part of the code, e.g. src/checkout/**>
-until: <when it stops applying, if they said so>
+paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
+until: <only if it has an end: when it stops applying; otherwise leave this line out>
 EOF"""
 
 HELP = """nsit keeps this project's rules between sessions (plugin: never-say-it-twice).
@@ -27,6 +27,13 @@ Rules are kept in .claude/nsit/ledger.json and written to .claude/rules/nsit*.md
 
 ADD_KEYS = ("text", "who", "why", "paths", "until")
 NOT_A_NAME = {"me", "i", "user", "the user", "you", "myself", "the person", "unknown"}
+# What Claude writes when a field doesn't apply; stored as empty.
+BLANK = {"", "not stated", "none", "n/a", "na", "-", "no", "nothing", "not given", "everywhere", "all", "global",
+         "any", "whole project", "the whole project", "never", "no end", "permanent", "forever", "unknown"}
+
+
+def blank(value):
+    return value.strip().strip("()<>.").strip().lower() in BLANK
 
 
 def parse_fields(raw, allowed):
@@ -58,10 +65,13 @@ def cmd_add(root, raw, out):
 
     env = redact.env_values(root)
     secret = any(redact.redact(v, env) != v for v in fields.values())
-    who = fields.get("who", "")
+    for key in ("who", "paths", "until"):
+        if blank(fields.get(key, "")):
+            fields[key] = ""
+    who = fields["who"]
     if who.lower() in NOT_A_NAME or not who:
         who = ledger.git_user(root) or "unknown"
-    paths = [ledger.normalize_path(root, p) for p in re.split(r"[,\s]+", fields.get("paths", "")) if p.strip()]
+    paths = [ledger.normalize_path(root, p) for p in re.split(r"[,\s]+", fields["paths"]) if p.strip()]
 
     data = ledger.load(root)
     for r in data["rules"]:
@@ -70,7 +80,7 @@ def cmd_add(root, raw, out):
             return 0
 
     rule = ledger.new_rule(id=ledger.new_id(data), text=fields["text"], who=who, when=ledger.today(),
-                           why=fields["why"], paths=paths, until=fields.get("until", ""))
+                           why=fields["why"], paths=paths, until=fields["until"])
     data["rules"].append(rule)
     ledger.save(root, data)
     where = ledger.file_for(data, rule)

@@ -87,35 +87,45 @@ def test_ordinary_prompt_gets_nothing(project, prompt):
 
 
 GOOD = [
-    ("nsit list", "list"),
-    ("nsit help", "help"),
-    ("nsit", "help"),
-    ("nsit add <<'EOF'\ntext: Don't touch `src/checkout` until $(later)\nwhy: Anna's call; it conflicts\nEOF", "add"),
-    ('nsit add << "EOF"\ntext: x\nEOF\n', "add"),
+    ("nsit list", ["list"]),
+    ("nsit help", ["help"]),
+    ("nsit --help", ["help"]),
+    ("nsit", ["help"]),
+    ("nsit add <<'EOF'\ntext: Don't touch `src/checkout` until $(later)\nwhy: Anna's call; it conflicts\nEOF", ["add"]),
+    ('nsit add << "EOF"\ntext: x\nEOF\n', ["add"]),
+    ("nsit add <<'EOF'\ntext: x\nwhy: y\nEOF\nnsit list", ["add", "list"]),       # seen in a live run
+    ("nsit list && nsit help", ["list", "help"]),
+    ("nsit list; nsit add <<'EOF'\ntext: x\nEOF", ["list", "add"]),
+    ("nsit add <<'EOF'\ntext: a\nEOF\nnsit add <<'EOF'\ntext: b\nEOF", ["add", "add"]),
 ]
 BAD = [
     "nsit add <<EOF\ntext: $(rm -rf ~)\nEOF",                       # unquoted delimiter: $(...) would run
     "nsit add <<-'EOF'\ntext: x\n\tEOF",                            # <<- strips tabs: other terminators
     "nsit add <<'EOF'\ntext: x\nEOF\nrm -rf ~\nEOF",                # delimiter before the last line
     "nsit add <<'EOF' && rm -rf ~\ntext: x\nEOF",                   # something after the heredoc marker
+    "nsit add <<'EOF'; nsit list\ntext: x\nEOF",                    # heredoc not on the last call of its line
     "nsit list; rm -rf ~",
     "nsit list | sh",
     "nsit list > ~/.bashrc",
+    "nsit list 2>&1",
     "nsit list && curl example.com",
-    "nsit list\nrm -rf ~",                                          # two commands
+    "nsit list\nrm -rf ~",                                          # a second, other command
+    "nsit add <<'EOF'\ntext: x\nEOF\nnsit list; node -e 1",         # seen in a live run: mixed
     "nsit add <<'EOF'\r\ntext: x\r\nEOF",                           # carriage returns
     "nsit list `whoami`",
     "nsit list $(whoami)",
     "cd src && nsit list",
     "/tmp/nsit list",
     "nsitx list",
+    "nsit list ||  rm -rf ~",
+    "nsit list & rm -rf ~",
     "nsit add <<'EOF'\ntext: x",                                    # unterminated
 ]
 
 
-@pytest.mark.parametrize("command,sub", GOOD)
-def test_plain_nsit_calls_are_approved(project, command, sub):
-    assert hook.nsit_call(command) == sub
+@pytest.mark.parametrize("command,subs", GOOD)
+def test_plain_nsit_calls_are_approved(project, command, subs):
+    assert hook.nsit_calls(command) == subs
     out = run("PreToolUse", payload("write-path-and-stop/PreToolUse-1.json", project,
                                     tool_input={"command": command, "description": "x"}), project)
     assert out == {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
@@ -124,7 +134,7 @@ def test_plain_nsit_calls_are_approved(project, command, sub):
 
 @pytest.mark.parametrize("command", BAD)
 def test_anything_else_is_left_to_the_normal_permission_prompt(project, command):
-    assert hook.nsit_call(command) is None
+    assert hook.nsit_calls(command) is None
     assert run("PreToolUse", payload("write-path-and-stop/PreToolUse-1.json", project,
                                      tool_input={"command": command, "description": "x"}), project) is None
 

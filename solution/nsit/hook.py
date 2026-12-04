@@ -34,6 +34,8 @@ When the person says something that should still hold in a later session, record
 
 %s
 
+Run `nsit` as a command of its own (several `nsit` calls in a row are fine, but no pipes or other programs in the same call): then it needs no permission prompt. If a call is refused, run it again on its own.
+
 Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all.""" % (PLUGIN, cli.FORMAT)
 
 CUE_TEXT = ("%s: this message may hold a decision or rule worth keeping (it says \"%s\"). If it should last beyond "
@@ -46,26 +48,32 @@ STOP_TEXT = ("%s: earlier in this session the person said something that may be 
              "repeat your earlier answer." % PLUGIN)
 
 
-def nsit_call(command):
-    """The subcommand if command is exactly one plain nsit call, optionally fed by a quoted heredoc; else None.
+def nsit_calls(command):
+    """The subcommands if command is only plain nsit calls, else None.
 
-    Only such a call is approved without a prompt: no other command, no expansion, nothing after the heredoc.
+    Calls may be joined by newlines, && or ;, and the last call on a line may read a quoted heredoc.
+    Only such a command is approved without a prompt: no other program, no expansion, no redirection.
     """
     if "\r" in command:
         return None
     lines = command.split("\n")
     while len(lines) > 1 and not lines[-1].strip():
         lines.pop()
-    m = _FIRST.match(lines[0])
-    if not m:
-        return None
-    sub, delim = m.group(1) or "help", m.group(3)
-    if delim is None:
-        return sub if len(lines) == 1 else None
-    body = lines[1:-1]
-    if len(lines) < 2 or lines[-1] != delim or delim in body:
-        return None
-    return sub
+    subs, i = [], 0
+    while i < len(lines):
+        parts = re.split(r" *(?:&&|;) *", lines[i].strip())
+        for n, part in enumerate(parts):
+            m = _FIRST.match(part)
+            if not m or (m.group(3) and n != len(parts) - 1):
+                return None
+            subs.append(m.group(1) or "help")
+        delim = m.group(3)
+        if delim:
+            if delim not in lines[i + 1:]:
+                return None
+            i = lines.index(delim, i + 1)  # like bash: the first line equal to the delimiter ends the body
+        i += 1
+    return subs
 
 
 def session(state, sid):
@@ -117,10 +125,10 @@ def handle(event, payload, root):
         return context(event, CUE_TEXT % (PLUGIN, m.group(0)))
 
     if event == "PreToolUse" and payload.get("tool_name") == "Bash":
-        sub = nsit_call(payload.get("tool_input", {}).get("command", ""))
-        if not sub:
+        subs = nsit_calls(payload.get("tool_input", {}).get("command", ""))
+        if not subs:
             return None
-        if sub == "add" and s.get("cue"):
+        if "add" in subs and s.get("cue"):
             s["cue"] = False
             ledger.save_state(root, state)
         return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "allow",

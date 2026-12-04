@@ -67,6 +67,15 @@ def test_who_falls_back_to_git_user_when_it_names_the_person_talking(project):
     assert "(Test Person, %s, no reason given) [r1]" % ledger.today() in (project / ".claude" / "rules" / "nsit.md").read_text()
 
 
+def test_fields_that_do_not_apply_are_stored_empty(project):
+    """Seen in a live run: Claude wrote `paths: not stated`, which became the globs not/** and stated/**."""
+    code, out = nsit(project, ["add"], "text: Use date-fns\nwho: the user\nwhy: not stated\npaths: not stated\nuntil: none\n")
+    assert code == 0, out
+    [rule] = ledger_rules(project)
+    assert (rule["paths"], rule["until"], rule["who"]) == ([], "", "Test Person")
+    assert (project / ".claude" / "rules" / "nsit.md").exists()
+
+
 def test_exact_duplicate_adds_nothing(project):
     nsit(project, ["add"], "text: Use date-fns, not moment\nwhy: bundle size\n")
     code, out = nsit(project, ["add"], "text: use date-fns,  not moment.\nwhy: smaller bundle\n")
