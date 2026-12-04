@@ -245,3 +245,25 @@ def test_command_rules_stay_out_of_always_loaded_files(project):
 def test_successful_add_records_the_time_for_the_stop_check(project):
     nsit(project, ["add"], "text: A\nwhy: x\n")
     assert json.loads((project / ".claude" / "nsit" / "state.json").read_text())["last_add"] > 0
+
+
+def test_replacing_an_always_loaded_line_keeps_the_rule_always_loaded(project):
+    """Seen in a live run: the replacement of CLAUDE.md's install line came with commands: npm install, so it
+    would only have shown before npm install ran, and the next session never knew about pnpm."""
+    write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster\n"
+                                        "commands: npm install\nreplaces: CLAUDE.md:5\n")
+    assert code == 0 and "commands: left out" in out
+    [rule] = ledger_rules(project)
+    assert rule["commands"] == []
+    assert "pnpm" in (project / ".claude" / "rules" / "nsit.md").read_text()
+
+
+def test_replacing_a_line_of_a_scoped_rules_file_keeps_a_command_scope(project):
+    rules = project / ".claude" / "rules"
+    rules.mkdir()
+    (rules / "deploy.md").write_text('---\npaths:\n  - "deploy/**"\n---\n- Deploy with the old script.\n')
+    code, out = nsit(project, ["add"], "text: Deploy with the new script\nwhy: x\ncommands: npm run deploy\n"
+                                        "replaces: .claude/rules/deploy.md:5\n")
+    assert code == 0 and "left out" not in out
+    assert ledger_rules(project)[0]["commands"] == ["npm run deploy"]

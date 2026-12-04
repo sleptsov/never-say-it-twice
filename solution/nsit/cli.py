@@ -11,7 +11,7 @@ text: <the rule, one line, written as an instruction>
 who: <the person who decided it; leave this line out if it was the person you are talking to>
 why: <the reason they gave, or: not stated>
 paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
-commands: <only if it is about running certain commands, such as: git push; otherwise leave this line out>
+commands: <only if it matters only when certain commands run, such as: git push (it is then shown just before them and nowhere else); otherwise leave this line out>
 until: <only if it has an end: when it stops applying; otherwise leave this line out>
 replaces: <only if it updates an older rule or instruction line: its id (r2) or file:line (CLAUDE.md:7)>
 EOF"""
@@ -91,6 +91,20 @@ def resolve(root, data, refs):
     return ids, lines, errors
 
 
+def applies_everywhere(root, data, ids, lines):
+    """True if any replaced target loads in every session: a global rule, or a line of a root instruction file."""
+    if any(is_global(r) for r in data["rules"] if r["id"] in ids):
+        return True
+    for rel in lines:
+        if rel in ("CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md")):
+            return True
+        if rel.startswith(os.path.join(".claude", "rules")):
+            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+                if not re.match(r"---\n(?:.*\n)*?paths:", f.read()):
+                    return True
+    return False
+
+
 def refuse(out, errors):
     out.write("Nothing recorded:\n  " + "\n  ".join(errors) + "\n\nFormat:\n" + FORMAT + "\n")
     return 1
@@ -143,6 +157,10 @@ def cmd_add(root, raw, out):
     ids, remove, errors = resolve(root, data, refs)
     if errors:
         return refuse(out, errors)
+    notes = []
+    if commands and not paths and applies_everywhere(root, data, ids, remove):
+        notes.append("commands: left out: it replaces something that applies everywhere, so it loads in every session too.")
+        commands = []
     rule = ledger.new_rule(id=ledger.new_id(data), text=text, who=who, when=ledger.today(), why=fields["why"],
                            paths=paths, commands=commands, until=fields["until"])
     if is_global(rule):
@@ -177,6 +195,8 @@ def cmd_add(root, raw, out):
         out.write("Replaced %s.\n" % i)
     for line in removed:
         out.write("Removed %s\n" % line)
+    for note in notes:
+        out.write(note + "\n")
     if secret:
         out.write("A secret was removed from it before saving.\n")
     out.write("To change it later, record the new version with replaces: %s\n" % rule["id"])
