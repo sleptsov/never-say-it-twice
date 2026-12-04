@@ -151,3 +151,97 @@ def test_bin_nsit_runs_as_a_command(project):
                          capture_output=True, text=True, cwd=str(project), env=dict(os.environ, HOME=os.environ["HOME"]))
     assert out.returncode == 0 and "Recorded r1" in out.stdout
     assert not list(project.rglob("__pycache__")) and not list(project.rglob("*.pyc"))
+
+
+# --- step 2: overlap, replace, scopes ---------------------------------------------
+
+UUID = "f09b415a-233b-45ac-9003-f6da83777578"
+SHA = "dea90b7" + "3c1f0a2b4d5e6f708192a3b4c5d6e7f8091a2b3"
+
+
+def write_claude_md(project):
+    text = ("# sample-app\n\nA tiny shop.\n\n- Install dependencies with `npm install`.\n- Keep functions small and pure.\n"
+            "- Build id %s, release %s.\n" % (UUID, SHA))
+    (project / "CLAUDE.md").write_text(text)
+    return text
+
+
+def test_overlap_with_a_claude_md_line_refuses_until_claude_decides(project):
+    write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\n")
+    assert code == 1 and "CLAUDE.md:5" in out and "replaces: CLAUDE.md:5" in out and "new: yes" in out
+    assert not (project / ".claude" / "nsit" / "ledger.json").exists()
+
+
+def test_replacing_a_claude_md_line_removes_exactly_that_line(project):
+    before = write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\nreplaces: CLAUDE.md:5\n")
+    assert code == 0, out
+    after = (project / "CLAUDE.md").read_text()
+    assert after == before.replace("- Install dependencies with `npm install`.\n", "")   # UUID and SHA untouched
+    assert "Removed CLAUDE.md:5: - Install dependencies with `npm install`." in out
+    [rule] = ledger_rules(project)
+    assert rule["replaces"].startswith("CLAUDE.md:5:")
+    assert "pnpm" in (project / ".claude" / "rules" / "nsit.md").read_text()
+
+
+def test_replacing_a_kept_rule(project):
+    nsit(project, ["add"], "text: Use npm for installs\nwhy: not stated\n")
+    code, out = nsit(project, ["add"], "text: Use pnpm for installs\nwhy: faster\n")
+    assert code == 1 and "r1" in out
+    code, out = nsit(project, ["add"], "text: Use pnpm for installs\nwhy: faster\nreplaces: r1\n")
+    assert code == 0 and "Replaced r1." in out
+    assert [r["status"] for r in ledger_rules(project)] == ["replaced", "active"]
+    rendered = (project / ".claude" / "rules" / "nsit.md").read_text()
+    assert "pnpm" in rendered and "Use npm for installs" not in rendered
+
+
+def test_new_yes_adds_beside_an_overlap(project):
+    write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: Install dependencies offline in CI with npm ci\nwhy: flaky network\nnew: yes\n")
+    assert code == 0, out
+    assert "npm install" in (project / "CLAUDE.md").read_text()
+
+
+@pytest.mark.parametrize("ref,error", [
+    ("src/index.js:1", "not a line of an instruction file"),
+    ("CLAUDE.md:1", "not a line of an instruction file"),     # a heading, not an instruction
+    ("r9", "not an active rule"),
+])
+def test_replaces_only_takes_kept_rules_or_instruction_lines(project, ref, error):
+    write_claude_md(project)
+    (project / "src" / "index.js").write_text("console.log(1)\n")
+    code, out = nsit(project, ["add"], "text: Install with pnpm\nwhy: x\nreplaces: %s\n" % ref)
+    assert code == 1 and error in out
+    assert (project / "src" / "index.js").read_text() == "console.log(1)\n"
+
+
+def test_a_line_already_in_claude_md_is_not_added_again(project):
+    write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: keep functions small and pure\nwhy: not stated\n")
+    assert code == 0 and "Already in CLAUDE.md:6" in out
+    assert not (project / ".claude" / "nsit" / "ledger.json").exists()
+
+
+def test_global_file_is_capped(project, monkeypatch):
+    monkeypatch.setattr(cli, "GLOBAL_CAP", 2)
+    nsit(project, ["add"], "text: Alpha rule about apples\nwhy: x\n")
+    nsit(project, ["add"], "text: Beta rule about bananas\nwhy: x\n")
+    code, out = nsit(project, ["add"], "text: Gamma rule about cherries\nwhy: x\n")
+    assert code == 1 and "full" in out
+    code, out = nsit(project, ["add"], "text: Gamma rule about cherries\nwhy: x\npaths: src/cart\n")
+    assert code == 0, out
+
+
+def test_command_rules_stay_out_of_always_loaded_files(project):
+    code, out = nsit(project, ["add"], "text: Run the linter before pushing\nwhy: CI fails otherwise\ncommands: git push\n")
+    assert code == 0 and "before a command matching git push" in out
+    [rule] = ledger_rules(project)
+    assert rule["commands"] == ["git push"]
+    assert not (project / ".claude" / "rules").exists() or not list((project / ".claude" / "rules").iterdir())
+    assert "when running: git push" in nsit(project, ["list"])[1]
+
+
+def test_successful_add_records_the_time_for_the_stop_check(project):
+    nsit(project, ["add"], "text: A\nwhy: x\n")
+    assert json.loads((project / ".claude" / "nsit" / "state.json").read_text())["last_add"] > 0

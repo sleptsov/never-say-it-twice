@@ -8,11 +8,12 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nsit import cli, ledger  # noqa: E402
+from nsit import checks, cli, ledger  # noqa: E402
 
 PLUGIN = "never-say-it-twice"
 
@@ -46,7 +47,7 @@ Run `nsit` as a command of its own (several `nsit` calls in a row are fine, but 
 Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all.""" % (PLUGIN, cli.FORMAT)
 
 CUE_TEXT = ("%s: this message may hold a decision or rule worth keeping (it says \"%s\"). If it should last beyond "
-            "this task, record it with `nsit add` (text, who, why, and paths or until if they apply), then continue. "
+            "this task, record it with `nsit add` (text, who, why, and paths, commands, until or replaces if they apply), then continue. "
             "If it is only for this task, ignore this note.")
 
 STOP_TEXT = ("%s: earlier in this session the person said something that may be a lasting rule or decision, and "
@@ -101,15 +102,39 @@ def context(event, text):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
-def scopes_note(root):
-    try:
-        data = ledger.load(root)
-    except ValueError:
-        return ""
-    globs = sorted({p for r in data["rules"] if r["status"] == "active" for p in r["paths"]})
-    if not globs:
-        return ""
-    return "\nRules that load only when you read or write matching files exist for: %s." % ", ".join(globs)
+def show_first(event, rules, what):
+    """Show rules before the call runs. Context added here would only arrive after the tool ran, so this is a
+    deny whose reason is the rule, and which says plainly that it is not a block."""
+    reason = ("%s: before %s, here %s you have not seen in this session:\n%s\n"
+              "This is not a block. If the call still fits, make the same call again; if not, change it first."
+              % (PLUGIN, what, "is a rule" if len(rules) == 1 else "are rules", "\n".join(ledger.rule_line(r) for r in rules)))
+    return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def scopes_note(data):
+    active = [r for r in data["rules"] if r["status"] == "active"]
+    globs = sorted({p for r in active for p in r["paths"]})
+    commands = sorted({c for r in active for c in r["commands"]})
+    note = ""
+    if globs:
+        note += "\nRules that load only when you read or write matching files exist for: %s." % ", ".join(globs)
+    if commands:
+        note += "\nRules shown only before these commands run exist for: %s." % ", ".join(commands)
+    return note
+
+
+def relative(root, path):
+    rel = os.path.relpath(os.path.join(root, path), root)
+    return None if rel.startswith("..") else rel.replace(os.sep, "/")
+
+
+def unseen(s, rules):
+    """The rules not yet shown in this session; marks them shown."""
+    new = [r for r in rules if r["id"] not in s.get("shown", [])]
+    if new:
+        s["shown"] = s.get("shown", []) + [r["id"] for r in new]
+    return new
 
 
 def handle(event, payload, root):
@@ -119,41 +144,65 @@ def handle(event, payload, root):
     if event == "SessionStart":
         if not ledger.ensure_dir(root):
             return None
-        return context(event, SESSION_TEXT + scopes_note(root))
+        try:
+            note = scopes_note(ledger.load(root))
+        except ValueError:
+            note = ""
+        return context(event, SESSION_TEXT + note)
 
     if not ledger.usable_root(root):
         return None
     state = ledger.load_state(root)
     s = session(state, sid)
+    before = json.dumps(state, sort_keys=True)
+    try:
+        rules = [r for r in ledger.load(root)["rules"] if r["status"] == "active"]
+    except ValueError:
+        rules = []
+    answer = None
 
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt", "")
+        notes = []
+        named = unseen(s, [r for r in rules if r["paths"] and checks.mentioned(checks.folder_words(r["paths"]), prompt)])
+        if named:
+            notes.append("%s: rules for the part of the code this message names:\n%s"
+                         % (PLUGIN, "\n".join(ledger.rule_line(r) for r in named)))
         m = CUES.search(prompt)
-        if not m:
-            return None
-        if STRONG_CUES.search(prompt):
-            s["cue"] = True
-            ledger.save_state(root, state)
-        return context(event, CUE_TEXT % (PLUGIN, m.group(0)))
+        if m:
+            if STRONG_CUES.search(prompt):
+                s["cue_at"] = time.time()
+            notes.append(CUE_TEXT % (PLUGIN, m.group(0)))
+        if notes:
+            answer = context(event, "\n\n".join(notes))
 
-    if event == "PreToolUse" and payload.get("tool_name") == "Bash":
-        subs = nsit_calls(payload.get("tool_input", {}).get("command", ""))
-        if not subs:
-            return None
-        if "add" in subs and s.get("cue"):
-            s["cue"] = False
-            ledger.save_state(root, state)
-        return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "allow",
-                                       "permissionDecisionReason": "%s: its own command" % PLUGIN}}
+    elif event == "PreToolUse":
+        tool, args = payload.get("tool_name"), payload.get("tool_input", {})
+        rel = relative(root, args.get("file_path", "")) if args.get("file_path") else None
+        if tool == "Bash":
+            command = args.get("command", "")
+            if nsit_calls(command):
+                answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "allow",
+                                                 "permissionDecisionReason": "%s: its own command" % PLUGIN}}
+            else:
+                new = unseen(s, [r for r in rules if r["commands"] and checks.command_matches(r["commands"], command)])
+                if new:
+                    answer = show_first(event, new, "running this command")
+        elif tool == "Read" and rel:
+            unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])  # it loads natively now
+        elif tool == "Write" and rel and not os.path.exists(os.path.join(root, rel)):
+            new = unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])
+            if new:
+                answer = show_first(event, new, "creating %s" % rel)
 
-    if event == "Stop":
-        if payload.get("stop_hook_active") or not s.get("cue") or s.get("stop_asked"):
-            return None
-        s["cue"], s["stop_asked"] = False, True
+    elif event == "Stop":
+        if not payload.get("stop_hook_active") and s.get("cue_at", 0) > state.get("last_add", 0) and not s.get("stop_asked"):
+            s["stop_asked"] = True
+            answer = {"decision": "block", "reason": STOP_TEXT}
+
+    if json.dumps(state, sort_keys=True) != before:
         ledger.save_state(root, state)
-        return {"decision": "block", "reason": STOP_TEXT}
-
-    return None
+    return answer
 
 
 def main(argv):

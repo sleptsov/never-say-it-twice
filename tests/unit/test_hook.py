@@ -22,6 +22,13 @@ def project(tmp_path, monkeypatch):
     return root
 
 
+def nsit(root, stdin, *args):
+    """Run the real CLI in the project, as Claude would."""
+    out = subprocess.run([os.path.join(SOLUTION, "bin", "nsit")] + (list(args) or ["add"]), input=stdin,
+                         capture_output=True, text=True, cwd=str(root))
+    return out.stdout
+
+
 def payload(name, root, **changes):
     data = json.load(open(os.path.join(PAYLOADS, name)))
     data.pop("_spike", None)
@@ -155,9 +162,16 @@ def test_stop_is_quiet_after_the_rule_was_recorded(project):
     run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
     sid = {"session_id": "s2"}
     run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="from now on use pnpm", **sid), project)
-    run("PreToolUse", payload("write-path-and-stop/PreToolUse-1.json", project, tool_input={
-        "command": "nsit add <<'EOF'\ntext: Use pnpm\nwhy: not stated\nEOF"}, **sid), project)
+    nsit(project, "text: Use pnpm\nwhy: not stated\n")
     assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project) is None
+
+
+def test_a_refused_add_does_not_disarm_the_stop_check(project):
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    sid = {"session_id": "s5"}
+    run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt="from now on use pnpm", **sid), project)
+    assert "Nothing recorded" in nsit(project, "text: Use pnpm\n")   # no why: refused
+    assert run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project)["decision"] == "block"
 
 
 def test_state_survives_real_session_ids(project):
@@ -210,7 +224,7 @@ def test_without_project_dir_the_hook_finds_the_root_from_a_subfolder(project):
                          input=json.dumps(data), capture_output=True, text=True, env=env)
     assert "nsit add" in out.stdout
     sessions = json.loads((project / ".claude" / "nsit" / "state.json").read_text())["sessions"]
-    assert list(sessions.values()) == [{"cue": True}]
+    assert list(sessions.values())[0]["cue_at"] > 0
     assert not (sub / ".claude").exists()
 
 
@@ -220,3 +234,67 @@ def test_hooks_json_points_at_the_hook_for_each_event():
     for event, entries in cfg.items():
         cmd = entries[0]["hooks"][0]["command"]
         assert cmd.endswith("hook.py\" %s || true" % event) and cmd.startswith("python3 -B ")
+
+
+# --- step 2: scoped rules ----------------------------------------------------------
+
+def with_rules(project):
+    run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
+    (project / "src" / "checkout").mkdir(parents=True)
+    (project / "src" / "checkout" / "checkout.js").write_text("// x\n")
+    nsit(project, "text: Amounts in src/checkout are integers in cents\nwho: Priya\nwhy: a rounding bug\npaths: src/checkout\n")
+    nsit(project, "text: Run the linter before pushing\nwhy: CI fails otherwise\ncommands: git push\n")
+
+
+def write(project, rel, sid):
+    return run("PreToolUse", payload("rules-and-deny/PreToolUse-4.json", project, session_id=sid,
+                                     tool_input={"file_path": str(project / rel), "content": "x"}), project)
+
+
+def test_creating_a_file_in_a_scoped_folder_shows_the_rule_first_once(project):
+    with_rules(project)
+    out = write(project, "src/checkout/discount.js", "w1")["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    assert "integers in cents" in out["permissionDecisionReason"] and "Priya" in out["permissionDecisionReason"]
+    assert "not a block" in out["permissionDecisionReason"] and "same call again" in out["permissionDecisionReason"]
+    assert write(project, "src/checkout/discount.js", "w1") is None          # the retry goes through
+    assert write(project, "src/checkout/other.js", "w1") is None             # once per session
+
+
+def test_writes_elsewhere_or_over_read_files_are_left_alone(project):
+    with_rules(project)
+    assert write(project, "src/cart/new.js", "w2") is None
+    assert write(project, "src/checkout/checkout.js", "w2") is None          # exists: Claude read it, native rule loaded
+
+
+def test_reading_a_scoped_file_counts_as_shown(project):
+    with_rules(project)
+    run("PreToolUse", payload("rules-and-deny/PreToolUse-1.json", project, session_id="w3",
+                              tool_input={"file_path": str(project / "src/checkout/checkout.js")}), project)
+    assert write(project, "src/checkout/discount.js", "w3") is None
+
+
+def test_a_matching_command_shows_its_rule_first_once(project):
+    with_rules(project)
+    bash = lambda c: run("PreToolUse", payload("write-path-and-stop/PreToolUse-1.json", project, session_id="b1",  # noqa: E731
+                                               tool_input={"command": c}), project)
+    assert bash("git status") is None
+    out = bash("git push origin main")["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "linter before pushing" in out["permissionDecisionReason"]
+    assert bash("git push origin main") is None
+
+
+def test_a_prompt_naming_a_scoped_folder_brings_its_rule(project):
+    with_rules(project)
+    up = lambda p, sid: run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project,  # noqa: E731
+                                                        prompt=p, session_id=sid), project)
+    text = up("What did we agree about checkout amounts?", "p1")["hookSpecificOutput"]["additionalContext"]
+    assert "integers in cents" in text and "Priya" in text
+    assert up("Add an isEmpty() method to the cart", "p2") is None
+    assert write(project, "src/checkout/discount.js", "p1") is None          # already shown by the prompt
+
+
+def test_session_start_lists_command_scopes(project):
+    with_rules(project)
+    text = run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)["hookSpecificOutput"]["additionalContext"]
+    assert "src/checkout/**" in text and "git push" in text and "linter" not in text and "cents" not in text

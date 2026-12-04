@@ -2,21 +2,26 @@
 import os
 import re
 import sys
+import time
 
-from . import ledger, redact
+from . import checks, ledger, redact
 
 FORMAT = """nsit add <<'EOF'
 text: <the rule, one line, written as an instruction>
 who: <the person who decided it; leave this line out if it was the person you are talking to>
 why: <the reason they gave, or: not stated>
 paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
+commands: <only if it is about running certain commands, such as: git push; otherwise leave this line out>
 until: <only if it has an end: when it stops applying; otherwise leave this line out>
+replaces: <only if it updates an older rule or instruction line: its id (r2) or file:line (CLAUDE.md:7)>
 EOF"""
 
 HELP = """nsit keeps this project's rules between sessions (plugin: never-say-it-twice).
 
 Record a rule:
 %s
+
+To change a rule, record the new version with replaces: <its id>.
 
 Other commands:
   nsit list    show the rules kept for this project
@@ -25,11 +30,12 @@ Other commands:
 Rules are kept in .claude/nsit/ledger.json and written to .claude/rules/nsit*.md.
 """ % FORMAT
 
-ADD_KEYS = ("text", "who", "why", "paths", "until")
+ADD_KEYS = ("text", "who", "why", "paths", "commands", "until", "replaces", "new")
 NOT_A_NAME = {"me", "i", "user", "the user", "you", "myself", "the person", "unknown"}
 # What Claude writes when a field doesn't apply; stored as empty.
 BLANK = {"", "not stated", "none", "n/a", "na", "-", "no", "nothing", "not given", "everywhere", "all", "global",
          "any", "whole project", "the whole project", "never", "no end", "permanent", "forever", "unknown"}
+GLOBAL_CAP = 25
 
 
 def blank(value):
@@ -37,7 +43,7 @@ def blank(value):
 
 
 def parse_fields(raw, allowed):
-    """'key: value' lines. A line without a known key continues the previous value."""
+    """'key: value' lines. A line without a key continues the previous value."""
     fields, errors, key = {}, [], None
     for line in raw.splitlines():
         m = re.match(r"^\s*([A-Za-z_]+)\s*:\s?(.*)$", line)
@@ -53,6 +59,43 @@ def parse_fields(raw, allowed):
     return fields, errors
 
 
+def is_global(rule):
+    return not rule["paths"] and not rule["commands"]
+
+
+def similar(root, data, text):
+    """(ref, where, line) for every kept rule and instruction line that may say the same thing."""
+    found = [(r["id"], ledger.file_for(data, r) or ledger.LEDGER, ledger.rule_line(r))
+             for r in data["rules"] if r["status"] == "active" and checks.overlaps(text, r["text"])]
+    found += [("%s:%d" % (rel, n), rel, line) for rel, n, line in checks.instruction_lines(root, ledger.MARKER)
+              if checks.overlaps(text, line)]
+    return found
+
+
+def resolve(root, data, refs):
+    """Check each replaces: ref. Returns (rule ids, {file: [line numbers]}, errors)."""
+    ids, lines, errors = [], {}, []
+    content = {("%s:%d" % (rel, n)): (rel, n) for rel, n, _ in checks.instruction_lines(root, ledger.MARKER)}
+    active = {r["id"] for r in data["rules"] if r["status"] == "active"}
+    for ref in refs:
+        ref = re.sub(r"^\./", "", ref)
+        if ref in active:
+            ids.append(ref)
+        elif ref in content:
+            rel, n = content[ref]
+            lines.setdefault(rel, []).append(n)
+        elif re.fullmatch(r"r\d+", ref):
+            errors.append("replaces: %s is not an active rule (see nsit list)" % ref)
+        else:
+            errors.append("replaces: %s is not a line of an instruction file (CLAUDE.md, .claude/rules/...)" % ref)
+    return ids, lines, errors
+
+
+def refuse(out, errors):
+    out.write("Nothing recorded:\n  " + "\n  ".join(errors) + "\n\nFormat:\n" + FORMAT + "\n")
+    return 1
+
+
 def cmd_add(root, raw, out):
     fields, errors = parse_fields(raw, ADD_KEYS)
     if not fields.get("text"):
@@ -60,37 +103,83 @@ def cmd_add(root, raw, out):
     if not fields.get("why"):
         errors.append("why: is required (write `why: not stated` if no reason was given)")
     if errors:
-        out.write("Nothing recorded:\n  " + "\n  ".join(errors) + "\n\nFormat:\n" + FORMAT + "\n")
-        return 1
+        return refuse(out, errors)
 
     env = redact.env_values(root)
     secret = any(redact.redact(v, env) != v for v in fields.values())
-    for key in ("who", "paths", "until"):
-        if blank(fields.get(key, "")):
-            fields[key] = ""
+    for key in ("who", "paths", "commands", "until", "replaces", "new"):
+        fields[key] = "" if blank(fields.get(key, "")) else fields.get(key, "").strip()
     who = fields["who"]
     if who.lower() in NOT_A_NAME or not who:
         who = ledger.git_user(root) or "unknown"
     paths = [ledger.normalize_path(root, p) for p in re.split(r"[,\s]+", fields["paths"]) if p.strip()]
+    commands = [c.strip().strip("`") for c in re.split(r"[,;]", fields["commands"]) if c.strip().strip("`")]
+    refs = [r for r in re.split(r"[,\s]+", fields["replaces"]) if r]
+    text = fields["text"]
 
     data = ledger.load(root)
     for r in data["rules"]:
-        if r["status"] == "active" and ledger.same_text(r["text"], fields["text"]) and sorted(r["paths"]) == sorted(paths):
+        if (r["status"] == "active" and ledger.same_text(r["text"], text)
+                and sorted(r["paths"]) == sorted(paths) and sorted(r["commands"]) == sorted(commands)):
             out.write("Already recorded as %s, nothing added:\n%s\n" % (r["id"], ledger.rule_line(r)))
             return 0
+    for rel, n, line in checks.instruction_lines(root, ledger.MARKER):
+        if ledger.same_text(line, text):
+            out.write("Already in %s:%d, nothing added: %s\n" % (rel, n, line))
+            return 0
 
-    rule = ledger.new_rule(id=ledger.new_id(data), text=fields["text"], who=who, when=ledger.today(),
-                           why=fields["why"], paths=paths, until=fields["until"])
+    if not refs and fields["new"].lower() not in ("yes", "y", "true"):
+        found = similar(root, data, text)
+        if found:
+            width = max(len(ref) for ref, _, _ in found)
+            out.write("Not recorded yet. These may already say the same thing, or contradict it:\n")
+            for ref, where, line in found:
+                out.write("  %s  %s: %s\n" % (ref.ljust(width), where, line))
+            out.write("Run nsit add again with the same lines plus one of:\n"
+                      "  replaces: %s   the new rule takes its place (the old line is removed); several: a, b\n"
+                      "  new: yes   if it is a separate rule and those stay as they are\n" % found[0][0])
+            return 1
+
+    ids, remove, errors = resolve(root, data, refs)
+    if errors:
+        return refuse(out, errors)
+    rule = ledger.new_rule(id=ledger.new_id(data), text=text, who=who, when=ledger.today(), why=fields["why"],
+                           paths=paths, commands=commands, until=fields["until"])
+    if is_global(rule):
+        kept = [r for r in data["rules"] if r["status"] == "active" and is_global(r) and r["id"] not in ids]
+        if len(kept) >= GLOBAL_CAP:
+            return refuse(out, ["the global rules file is full (%d rules): replace or end one (replaces: <id>), "
+                                "or give this rule a scope (paths: or commands:)" % GLOBAL_CAP])
+
+    removed = []
+    for rel, numbers in sorted(remove.items()):
+        for n, line in zip(sorted(numbers), redact.remove_lines(os.path.join(root, rel), numbers)):
+            removed.append("%s:%d: %s" % (rel, n, line.strip()))
+    for r in data["rules"]:
+        if r["id"] in ids:
+            r["status"] = "replaced"
+    rule["replaces"] = "; ".join(ids + removed)
     data["rules"].append(rule)
     ledger.save(root, data)
+    state = ledger.load_state(root)
+    state["last_add"] = time.time()
+    ledger.save_state(root, state)
+
     where = ledger.file_for(data, rule)
-    out.write("Recorded %s in %s:\n%s\n" % (rule["id"], where, ledger.rule_line(rule)))
+    out.write("Recorded %s in %s:\n%s\n" % (rule["id"], where or ledger.LEDGER, ledger.rule_line(rule)))
     if paths:
         out.write("It loads when files matching %s are read or written.\n" % ", ".join(paths))
+    elif commands:
+        out.write("It is shown before a command matching %s runs.\n" % ", ".join(commands))
     else:
         out.write("It loads at the start of every session.\n")
+    for i in ids:
+        out.write("Replaced %s.\n" % i)
+    for line in removed:
+        out.write("Removed %s\n" % line)
     if secret:
         out.write("A secret was removed from it before saving.\n")
+    out.write("To change it later, record the new version with replaces: %s\n" % rule["id"])
     return 0
 
 
@@ -99,8 +188,8 @@ def cmd_list(root, out):
     if not rules:
         out.write("No rules recorded yet.\n")
     for r in rules:
-        scope = " [%s]" % ", ".join(r["paths"]) if r["paths"] else ""
-        out.write("%s%s\n" % (ledger.rule_line(r), scope))
+        scope = r["paths"] + ["when running: %s" % c for c in r["commands"]]
+        out.write("%s%s\n" % (ledger.rule_line(r), " [%s]" % ", ".join(scope) if scope else ""))
     return 0
 
 

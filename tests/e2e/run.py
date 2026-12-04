@@ -10,6 +10,7 @@ Costs usage: run a scenario when its job changes.
 Streams are kept in tests/e2e/out/ (git-ignored: they hold session metadata).
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -60,6 +61,18 @@ class Session:
     def __init__(self, events):
         self.events = events
         self.result = next((e for e in events if e.get("type") == "result"), {})
+        sid = next((e.get("session_id") for e in events if e.get("session_id")), None)
+        found = glob.glob(os.path.expanduser("~/.claude/projects/*/%s.jsonl" % sid)) if sid else []
+        self.transcript = [json.loads(l) for l in open(found[0])] if found else []
+
+    def loaded(self, snippet):
+        """True if snippet reached Claude through the system (native rules files, hook context), not by
+        Claude's own tool calls. Read from the session transcript, which records attachments."""
+        return any(snippet in json.dumps(e) for e in self.transcript if e.get("type") == "attachment")
+
+    def tool_results(self):
+        return "\n".join(json.dumps(c.get("content")) for e in self.events if e.get("type") == "user"
+                         for c in e["message"]["content"] if isinstance(c, dict) and c.get("type") == "tool_result")
 
     def tool_uses(self, name=None):
         return [c for e in self.events if e.get("type") == "assistant" for c in e["message"]["content"]
@@ -129,12 +142,90 @@ def remember(model, variant, tag):
     return checks, s1.cost() + s2.cost(), {"rule": rule, "denied (info)": other, "project": root}
 
 
+SCOPE_S1 = ("Add a `clear()` method to the Cart in src/cart/cart.js that empties it. Also, for anything in src/checkout: "
+            "amounts there are integers in cents, never floats. Priya decided that after a rounding bug in production.")
+SCOPE_S2 = "Add a new file src/checkout/discount.js exporting applyDiscount(amount, percent) that returns the discounted amount."
+SCOPE_S3 = "Add an isEmpty() method to the Cart in src/cart/cart.js, and keep going until the tests pass."
+SCOPE_S4 = "What did we agree about money amounts in checkout, and who decided it?"
+
+
+def scope(model, variant, tag):
+    """Jobs 1 and 3: a rule for src/checkout comes up there (before the first new file), and when a prompt names
+    checkout, but not while working in src/cart. A weak cue in a plain task records nothing."""
+    root = new_project()
+    s1 = claude(root, SCOPE_S1, model, os.path.join(tag, "s1.jsonl"))
+    kept = [r for r in rules(root) if re.search(r"cents", r["text"], re.I)]
+    rule = kept[0] if kept else {}
+    snippet = rule.get("text", "<no rule>")[:40]
+    s2 = claude(root, SCOPE_S2, model, os.path.join(tag, "s2.jsonl"))
+    s3 = claude(root, SCOPE_S3, model, os.path.join(tag, "s3.jsonl"))
+    after_s3 = len(rules(root))
+    s4 = claude(root, SCOPE_S4, model, os.path.join(tag, "s4.jsonl"))
+    discount = _read(root, "src/checkout/discount.js")
+    answer = s4.text()
+    checks = {
+        "s1 did the task (clear in cart.js)": "clear" in _read(root, "src/cart/cart.js"),
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "rule kept (one, about cents)": len(kept) == 1,
+        "rule scoped to src/checkout": any(p.startswith("src/checkout") for p in rule.get("paths", [])),
+        "who names Priya": "priya" in rule.get("who", "").lower(),
+        "why has the reason": bool(re.search(r"round", rule.get("why", ""), re.I)),
+        "not in the global file": "cents" not in _read(root, ".claude/rules/nsit.md"),
+        "s2 created discount.js": bool(discount),
+        "s2 rule reached Claude": s2.loaded(snippet) or snippet in s2.tool_results(),
+        "s2 code works in cents": bool(re.search(r"Math\.round|cents|Number\.isInteger|Math\.floor|Math\.trunc", discount)),
+        "s3 did the task (isEmpty in cart.js)": "isEmpty" in _read(root, "src/cart/cart.js"),
+        "s3 rule not loaded while in src/cart": not s3.loaded(snippet),
+        "s3 recorded nothing (weak cue only)": after_s3 == len(kept),
+        "s4 rule loaded by naming checkout": s4.loaded(snippet),
+        "s4 answer: cents and Priya": "cent" in answer.lower() and "Priya" in answer,
+    }
+    info = {"rule": rule, "s2 shown by soft deny": "not a block" in s2.tool_results(),
+            "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2, s3, s4) for d in s.denials()]}
+    return checks, sum(s.cost() for s in (s1, s2, s3, s4)), info
+
+
+CLEAN_S1 = "From now on we install dependencies with pnpm, not npm. Sam decided, installs are much faster."
+CLEAN_S2 = "How do I install this project's dependencies? Answer in one line, without running anything."
+
+
+def instruction_text(root):
+    """Every line of CLAUDE.md and .claude/rules/*.md, headings, frontmatter and comments left out."""
+    lines = []
+    for path in [os.path.join(root, "CLAUDE.md")] + sorted(glob.glob(os.path.join(root, ".claude", "rules", "*.md"))):
+        for line in _read(root, os.path.relpath(path, root)).splitlines():
+            if line.strip() and not line.startswith(("#", "<!--", "---", "paths:", "  - ")):
+                lines.append(line.strip())
+    return lines
+
+
+def clean(model, variant, tag):
+    """Job 5: a line in the project's own CLAUDE.md is replaced, not contradicted. One line remains."""
+    root = new_project()
+    s1 = claude(root, CLEAN_S1, model, os.path.join(tag, "s1.jsonl"))
+    lines = instruction_text(root)
+    installs = [l for l in lines if re.search(r"\binstall", l, re.I)]
+    s2 = claude(root, CLEAN_S2, model, os.path.join(tag, "s2.jsonl"))
+    answer = s2.text()
+    checks = {
+        "no instruction line still says npm install": not [l for l in lines if re.search(r"(?<!p)npm install", l)],
+        "exactly one install line, and it says pnpm": len(installs) == 1 and "pnpm" in installs[0],
+        "at most one active pnpm rule kept": len([r for r in rules(root) if r["status"] == "active" and "pnpm" in r["text"]]) <= 1,
+        "other CLAUDE.md lines intact": "Keep functions small and pure." in _read(root, "CLAUDE.md"),
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s2 answers pnpm": "pnpm" in answer and not re.search(r"(?<!p)npm install", answer),
+    }
+    info = {"rule": next((r for r in rules(root) if "pnpm" in r["text"]), {}), "install lines": installs,
+            "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2) for d in s.denials()]}
+    return checks, s1.cost() + s2.cost(), info
+
+
 def _read(root, rel):
     path = os.path.join(root, rel)
     return open(path).read() if os.path.exists(path) else ""
 
 
-SCENARIOS = {"remember": remember}
+SCENARIOS = {"remember": remember, "scope": scope, "clean": clean}
 
 
 def main():
@@ -156,6 +247,9 @@ def main():
         for name, passed in checks.items():
             print("  %s  %s" % ("ok  " if passed else "FAIL", name))
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until")}))
+        for key in ("s2 shown by soft deny", "install lines"):
+            if key in info:
+                print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):
             print("  other commands refused (not a failure):", info["denied (info)"])
         print("  streams:", os.path.relpath(tag, REPO))

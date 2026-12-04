@@ -139,6 +139,29 @@ def safe_write(path, text, root):
         raise
 
 
+def remove_lines(path, numbers):
+    """Remove whole lines (1-based) from a file the person owns, such as CLAUDE.md, and change nothing else.
+
+    Not redacted: the result is the old file minus lines, so it cannot gain a secret, and rewriting the
+    person's other lines would be a change nobody proposed. Returns the removed lines.
+    """
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines(True)
+    removed = [lines[n - 1].rstrip("\n") for n in sorted(numbers)]
+    keep = [line for i, line in enumerate(lines, 1) if i not in set(numbers)]
+    folder = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(keep))
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return removed
+
+
 def safe_remove(path):
     """Delete a file the plugin generated. Kept next to safe_write so all file changes live here."""
     if os.path.exists(path):

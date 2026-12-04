@@ -137,7 +137,7 @@ def rules_files(data):
     """{relative path: content} for every rules file the ledger should produce right now."""
     active = [r for r in data["rules"] if r["status"] == "active" and not r["file"]]
     files = {}
-    always = [r for r in active if not r["paths"]]
+    always = [r for r in active if not r["paths"] and not r["commands"]]  # command rules: shown by the hook only
     if always:
         files[os.path.join(RULES_DIR, "nsit.md")] = (
             "# Rules kept by never-say-it-twice\n\n%s\n"
