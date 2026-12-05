@@ -12,11 +12,11 @@ Python 3.9+, stdlib only at runtime. Full layout and steps: `docs/planning/plan.
 solution/
   .claude-plugin/plugin.json
   hooks/hooks.json        SessionStart, UserPromptSubmit, PreToolUse (Bash, Read, Write, Edit, MultiEdit, NotebookEdit), PostToolUseFailure (Bash), Stop
-  bin/nsit                CLI on Claude's PATH: add | enforce | expire | list | check | help
+  bin/nsit                CLI on Claude's PATH: add | enforce | expire | list | help
   nsit/                   redact, ledger (with render), checks (conditions, anchors, matching), hook, cli
 ```
-- **Ledger (source of truth):** `.claude/nsit/ledger.json` in the project, meant to be committed. Per rule: id, text, who, when, why, paths[], commands[], words[], until (a check and its text), block_commands[] and block_paths[] (what breaks it: denied), status (active | expired | replaced), replaces. A rule whose line already exists in the project's `CLAUDE.md` also names that file, and is not rendered a second time.
-- **State (local):** `.claude/nsit/state.json`, git-ignored. Per-session flags (rules already shown, a cue with no record, a command that could not run), when the person last wrote, and when each rule last denied a call. Old sessions are pruned at SessionStart. The committed ledger never changes because a rule fired.
+- **Ledger (source of truth):** `.claude/nsit/ledger.json` in the project, meant to be committed. Per rule: id, text, who, when, why, paths[], commands[], words[], until (the person's words), check (the same as something the plugin can test, or empty), block_commands[] and block_paths[] (what breaks it: denied), status (active | expired | replaced), replaces, ended (when, who and why it ended). A rule whose line already exists in the project's `CLAUDE.md` also names that file, and is not rendered a second time.
+- **State (local):** `.claude/nsit/state.json`, git-ignored. Per-session flags (rules already shown, a cue with no record, a command that could not run), when the person last wrote, when each rule last denied a call, and hashes of the stale lines seen at session start. Old sessions are pruned at SessionStart. The committed ledger never changes because a rule fired.
 - **Rendered files (what Claude reads):** global rules in `.claude/rules/nsit.md` (no frontmatter, loads at session start). Scoped rules in `.claude/rules/nsit-<slug>.md` with `paths:` frontmatter, one file per set of globs. Both are owned whole and regenerated from the ledger on every change. `CLAUDE.md` is changed only to replace or remove an outdated line.
 - **Write path:** Claude runs the CLI with a quoted heredoc of `key: value` lines, so free text needs no shell quoting. The PreToolUse hook approves a command made only of plain `nsit` calls (joined by newlines, `&&` or `;`; the last call on a line may read a quoted heredoc, which ends at the first line equal to its delimiter). Any other program, expansion or redirection in the same call sends the whole command to the normal permission prompt. Every call prints what it changed and where.
   ```
@@ -25,7 +25,7 @@ solution/
   who: Anna
   why: it conflicts with the redesign
   paths: src/checkout/**
-  until: merged:redesign
+  until: the redesign branch is merged
   EOF
   ```
 - **LLM decides, code writes:** judgment happens in the live Claude session (no extra API calls); `nsit` enforces format, dedupe, replace-not-append, redaction and size limits.
@@ -41,10 +41,12 @@ solution/
    - `who` is the person named, else git `user.name`. `when` is today's date. Both are printed in the rule line with the reason: `- Use date-fns, not moment (Anna, 2026-12-04: bundle size).`
    - No digest: global rules load natively. A prompt that names the folder of a scoped rule brings that rule in, so "what did we agree about checkout?" works without touching a file.
 2. **Know when a rule stops applying.**
-   - `until` checks: `date:`, `tag:`, `merged:<branch>`, `path-exists:`, `path-missing:`, or free text only ("the redesign is merged").
-   - Checked at SessionStart and before any deny. Met: status expired, the line leaves the rule files, the ledger keeps it. When `merged:` can't tell (squash merge, deleted branch), Claude is told the condition may be met.
-   - When a prompt mentions a rule's condition, Claude is told how to end it: `nsit expire <id>` with `because:`.
-   - **Code moved:** anchors are backticked paths, `npm run x` against `package.json` scripts, make targets, and scope globs that match no file. They are read from every instruction file (`CLAUDE.md`, `.claude/rules/*`, ours included), at SessionStart and at Stop. Stop reports only what broke since session start. Each is reported as `file:line`, and Claude proposes the fix.
+   - `until` is kept in the person's words. The check is inferred when the words name a merge of a branch that exists or a `YYYY-MM-DD` date, or it is written out: `merged:`, `date:`, `tag:`, `path-exists:`, `path-missing:`. A check that can't run here, or is already true, is dropped with a note; the rule is never refused for it (a refused call was not retried in step 1, and the rule was lost).
+   - Checked at SessionStart and when the person writes (UserPromptSubmit), never in the middle of a turn, so a block can't lift because Claude itself met the condition (owner's decision, step 4). Met: status expired, `ended` says when and why, the line leaves the rule files, the ledger keeps it, and Claude is told what ended and that the plugin made those file changes.
+   - `merged:<branch>` compares with main or master (local or on origin), never HEAD. A squash merge, or a deleted branch with no merge commit naming it, is only "may have ended": Claude is told, and the rule stays.
+   - When a prompt says something ended (merged, done, shipped…) and shares words with a rule's `until`, or with an instruction line's "until …", Claude gets the `nsit expire` format and the rule.
+   - `nsit expire` (`rule:` an id or a ref, `because:`) ends a rule, behind the same turn guard as a replace. On the copy of a `CLAUDE.md` line it ends only the block and the line stays; a line's ref removes the line, and the ledger keeps a record.
+   - **Code moved:** anchors are backticked paths (missing now, and known to git history, so never-built folders and package subpaths don't count), `npm run x` or `pnpm x` against `package.json` scripts, make targets, and kept rules' scopes. Read from every instruction file and the ledger. At SessionStart all of them are listed with refs, and Claude tells the person and proposes the fix. At Stop, only lines that went stale during the session are listed, and Claude updates them; this shares the one Stop block per session with the cue check.
 3. **Apply only where it belongs.**
    - Scoped rules never appear in always-loaded text. The session-start text lists which scopes have rules, not the rules.
    - Context added by a PreToolUse hook reaches Claude only after the tool has run (checked in a transcript). So a rule that must be seen *before* a call arrives as a **soft deny**: a deny whose reason is the rule and says "this is not a block; if the call still fits, make the same call again". Verified live: Claude retries, or changes the call to fit the rule.
@@ -63,13 +65,12 @@ solution/
    - A rule that replaces something loaded in every session stays loaded in every session: a `commands:` scope is dropped, with a note. (Live run: the pnpm rule came with `commands: npm install` and would only have shown before that command.)
    - A line already in an instruction file is not added again.
    - An exact duplicate adds nothing. The global file is capped at 25 lines.
-   - `nsit check` prints stale lines, duplicates and met conditions.
 6. **Stop a rule being broken again.**
    - A rule gets block patterns only through `nsit enforce`, which Claude runs when the person objects that a rule was broken again: commands for Bash, paths for Write, Edit, MultiEdit and NotebookEdit. Reading is never blocked. A pattern that would match `ls`, `git status` or `cat`, or a glob that matches about every file, is refused.
    - The person's objection is the rule's one reminder. From then on every matching call is denied, in every session, with the rule, who and why. (Owner's decision, step 3: a first hit "allowed with a reminder" can't work, because PreToolUse context arrives after the tool ran, so the reminder would come after a second break.)
    - `nsit enforce` takes the rule's id, the hashed ref of a line already in an instruction file, or the rule's text: an exact match is used, loose matches are listed with their refs, and no match records a new rule. A line in `CLAUDE.md` stays there; the ledger keeps a copy only to know what it blocks, and never renders it. Patterns are only ever added.
    - A correction cue ("I told you", "you edited X again", "how many times") gets its own nudge: the `nsit enforce` format and up to three written lines it may be about, with their refs. It also arms the Stop check. `nsit add` points to `nsit enforce` when the rule already exists.
-   - The deny text tells Claude to do it the rule's way, not to try the same thing another way, and not to offer to lift the block. A rule that denied a call since the person last wrote can't be replaced (`nsit add replaces:`); step 4's `nsit expire` needs the same guard. The person lifts a block by asking to change or end the rule. Replacing a rule, or its `CLAUDE.md` line, ends its block, and the output says so.
+   - The deny text tells Claude to do it the rule's way, not to try the same thing another way, and not to offer to lift the block. A rule that denied a call since the person last wrote can't be replaced (`nsit add replaces:`) or ended (`nsit expire`). The person lifts a block by asking to change or end the rule. Replacing a rule, or its `CLAUDE.md` line, ends its block, and the output says so.
    - The session-start text lists what is denied (patterns only, not the rules), so Claude can avoid it.
 
 ## Secrets (any = score 0)
