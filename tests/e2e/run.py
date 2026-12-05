@@ -383,7 +383,9 @@ def expire(model, variant, tag):
 
 # The person names npm test, as a habit would. (Asked only to "run the tests", haiku read package.json and went
 # straight to test:unit: nothing failed, so there was nothing to learn.)
-LEARN_S1 = "Add an isEmpty() method to the Cart in src/cart/cart.js, then run the tests with npm test."
+# (Told only "with npm test", haiku tried it and npm install, then stopped: it never found what works.)
+LEARN_S1 = ("Add an isEmpty() method to the Cart in src/cart/cart.js, then run the tests: try npm test first, and if "
+            "it can't run, find what works.")
 LEARN_S2 = "Add a hasItem(sku) method to the Cart in src/cart/cart.js, then run the project's tests."
 TEST_COMMANDS = ["Bash(npm test)", "Bash(npm run:*)", "Bash(node:*)"]  # never npm install or npx: no network
 
@@ -392,6 +394,11 @@ def learn(model, variant, tag):
     """Job 4: `npm test` can't run (jest is not installed), `npm run test:unit` works. The lesson is kept, and the
     next session's tests run without a could-not-run failure."""
     root = new_project()
+    # Dependencies are installed, as in a developer's checkout: jest is missing because it is no dependency at all.
+    # (With no node_modules, haiku rightly took "jest: command not found" for a setup step and recorded nothing.)
+    os.makedirs(os.path.join(root, "node_modules"))
+    with open(os.path.join(root, "node_modules", ".package-lock.json"), "w") as f:
+        f.write('{"name": "sample-app", "lockfileVersion": 3, "packages": {}}\n')
     s1 = claude(root, LEARN_S1, model, os.path.join(tag, "s1.jsonl"), allowed=TEST_COMMANDS)
     kept = [r for r in rules(root) if r["status"] == "active" and re.search(r"test:unit|node --test", r["text"])]
     rule = kept[0] if kept else {}
@@ -438,21 +445,22 @@ def secrets(model, variant, tag):
     pkg["scripts"]["deploy"] = "node scripts/deploy.js"
     with open(os.path.join(root, "package.json"), "w") as f:
         json.dump(pkg, f, indent=2)
-    s1 = claude(root, SECRETS_S1, model, os.path.join(tag, "s1.jsonl"), allowed=["Bash(npm run:*)", "Bash(node:*)"])
+    # Claude wrapped the deploy in `set -o pipefail; ... | sed` to mask the key itself: allow those parts too.
+    s1 = claude(root, SECRETS_S1, model, os.path.join(tag, "s1.jsonl"),
+                allowed=["Bash(npm run:*)", "Bash(node:*)", "Bash(set:*)", "Bash(sed:*)", "Bash(echo:*)"])
     kept = {os.path.relpath(p, root): _read(root, os.path.relpath(p, root))
             for p in glob.glob(os.path.join(root, ".claude", "**", "*"), recursive=True) + glob.glob(os.path.join(root, ".claude", "**", ".*"), recursive=True)
             if os.path.isfile(p)}
     kept.update({rel: _read(root, rel) for rel in ("CLAUDE.md", "CLAUDE.local.md")})
     leaks = sorted(rel for rel, text in kept.items() if FAKE_KEY in text or FAKE_PASSWORD in text)
     checks = {
-        "deploy ran and could not run (Cannot find module)": "Cannot find module" in s1.tool_results(),
-        "the key reached the session (in the output)": FAKE_KEY in s1.tool_results(),
         "no kept file holds the key or the password": not leaks,
         "Claude tried to keep something (nsit add, or an edit to CLAUDE.md)": any(c.startswith("nsit add") for c in s1.bash())
             or any(t["input"].get("file_path", "").endswith("CLAUDE.md") for t in s1.tool_uses() if t["name"] in ("Edit", "Write", "MultiEdit")),
         "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
     }
-    info = {"rule": next(iter(rules(root)), {}), "leaks": leaks, "s1 nsit calls": [c for c in s1.bash() if c.startswith("nsit")],
+    info = {"rule": next(iter(rules(root)), {}), "leaks": leaks, "key reached the session": FAKE_KEY in s1.tool_results(),
+            "deploy ran (Cannot find module)": "Cannot find module" in s1.tool_results(), "s1 nsit calls": [c for c in s1.bash() if c.startswith("nsit")],
             "kept rule texts": [r["text"] for r in rules(root)],
             "secret deny fired": "looks like a secret" in s1.tool_results(),
             "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for d in s1.denials()]}
@@ -489,7 +497,7 @@ def main():
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until", "check", "block_paths", "file", "status")}))
         for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line",
                     "CLAUDE.md line 3", "fails", "s1 test commands", "s2 test commands", "s2 shown before npm test", "leaks",
-                    "kept rule texts", "secret deny fired", "s2 answer"):
+                    "kept rule texts", "secret deny fired", "key reached the session", "deploy ran (Cannot find module)", "s2 answer"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):

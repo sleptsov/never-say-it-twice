@@ -625,3 +625,9 @@ def test_no_secret_reaches_any_file_the_plugin_keeps(project, command, template,
     for value in SECRETS[:3] + (["hunter2xyz"] if "password is" in template or "token is" in template else []):
         assert value not in kept, (value, kept)
     assert secret not in out or secret == "hunter2xyz"   # what nsit prints is redacted too; a bare word can't be told
+
+
+@pytest.mark.parametrize("who", ["Lena's call", "Lena\u2019s call", "Lena's decision"])
+def test_who_written_as_someones_call_keeps_the_name(project, who):
+    code, out = nsit(project, ["add"], "text: Deploy only with npm run deploy\nwhy: x\nwho: %s\n" % who)
+    assert code == 0 and ledger_rules(project)[0]["who"] == "Lena", out

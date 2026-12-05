@@ -103,6 +103,7 @@ def split_paths(root, value):
 
 def person(root, who):
     """A name. Seen live: Claude gave the account's email address, which a committed ledger must not keep."""
+    who = re.sub(r"(?:'s|\u2019s) (?:call|decision|idea|rule)$", "", (who or "").strip(), flags=re.I)  # "Lena's call"
     if not who or who.lower() in NOT_A_NAME or "@" in who:
         who = ledger.git_user(root)
     return who if who and "@" not in who else "unknown"
