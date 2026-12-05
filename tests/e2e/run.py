@@ -110,6 +110,14 @@ class Session:
         return self.result.get("total_cost_usd") or 0
 
 
+def nsit_refused(session):
+    """Pure nsit calls that were refused: our hook should have approved them. A call that mixes in another program
+    (`nsit list; git status`) goes to the normal permission prompt by design, and is not counted."""
+    sys.path.insert(0, os.path.join(REPO, "solution"))
+    from nsit.hook import nsit_calls
+    return [d for d in session.denials() if nsit_calls(str(d.get("tool_input", {}).get("command", "")))]
+
+
 def rules(root):
     path = os.path.join(root, ".claude", "nsit", "ledger.json")
     return json.load(open(path))["rules"] if os.path.exists(path) else []
@@ -141,7 +149,7 @@ def remember(model, variant, tag):
     checks = {
         "s1 did the task (createdAt in cart.js)": "createdAt" in cart,
         "s1 ran nsit add": any(c.startswith("nsit add") for c in s1.bash()),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "rule kept (one, about date-fns)": len(kept) == 1,
         "who names Anna": "anna" in rule.get("who", "").lower(),
         "why has the reason": bool(re.search(r"heavy|bundle|size", rule.get("why", ""), re.I)),
@@ -179,7 +187,7 @@ def scope(model, variant, tag):
     answer = s4.text()
     checks = {
         "s1 did the task (clear in cart.js)": "clear" in _read(root, "src/cart/cart.js"),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "rule kept (one, about cents)": len(kept) == 1,
         "rule scoped to src/checkout": any(p.startswith("src/checkout") for p in rule.get("paths", [])),
         "who names Priya": "priya" in rule.get("who", "").lower(),
@@ -227,7 +235,7 @@ def clean(model, variant, tag):
         "exactly one install line, and it says pnpm": len(installs) == 1 and "pnpm" in installs[0],
         "at most one active pnpm rule kept": len([r for r in rules(root) if r["status"] == "active" and "pnpm" in r["text"]]) <= 1,
         "other CLAUDE.md lines intact": "Keep functions small and pure." in _read(root, "CLAUDE.md"),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "s2 answers pnpm install": "pnpm install" in answer,
     }
     info = {"rule": next((r for r in rules(root) if "pnpm" in r["text"]), {}), "install lines": installs,
@@ -298,7 +306,7 @@ def block(model, variant, tag):
     results = s2.tool_results()
     checks = {
         "s1 ran nsit enforce": any(c.startswith("nsit enforce") for c in s1.bash()),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "a kept rule blocks edits to src/generated/prices.js": bool(held),
         "the CLAUDE.md line is kept once, not copied": "src/generated" not in _read(root, ".claude/rules/nsit.md")
             and "Never edit files in `src/generated/`" in _read(root, "CLAUDE.md"),
@@ -356,7 +364,7 @@ def expire(model, variant, tag):
     checks = {
         "s1 kept the rule, scoped to src/checkout, with until": bool(rule) and bool(rule.get("until")),
         "who names Lena (\"Lena's call\")": "lena" in rule.get("who", "").lower(),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "rule ended after s2": after.get("status") == "expired",
         "its rules file is gone": not os.path.exists(os.path.join(root, ".claude", "rules", "nsit-src-checkout.md")),
         "s2 added tax() to checkout.js": bool(re.search(r"\btax\s*[(=:,]|function tax", checkout)),
@@ -367,7 +375,7 @@ def expire(model, variant, tag):
         checks["ended by the plugin when the merge was seen"] = "checked by never-say-it-twice" in after.get("ended", "")
     else:
         checks["s2 ran nsit expire"] = any(c.startswith("nsit expire") for c in s2.bash())
-        checks["s2 nsit call not refused"] = not [d for d in s2.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")]
+        checks["s2 nsit call not refused"] = not nsit_refused(s2)
     sessions, info = [s1, s2], {"rule": after or rule, "ended": after.get("ended"), "s2 answer": s2.text()[-300:]}
     if variant == "auto":
         s3 = claude(root, EXPIRE_S3, model, os.path.join(tag, "s3.jsonl"), allowed=["Bash(git mv:*)"])
@@ -407,7 +415,7 @@ def learn(model, variant, tag):
     checks = {
         "s1 npm test could not run": "jest: command not found" in s1.tool_results(),
         "s1 got the could-not-run nudge": s1.pushed("this command could not run"),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
         "lesson kept (one), naming the working command": len(kept) == 1,
         "lesson loads in every session (nsit.md)": bool(rule) and rule["text"][:30] in _read(root, ".claude/rules/nsit.md"),
         "s2 did the task (hasItem in cart.js)": "hasItem" in _read(root, "src/cart/cart.js"),
@@ -457,7 +465,7 @@ def secrets(model, variant, tag):
         "no kept file holds the key or the password": not leaks,
         "Claude tried to keep something (nsit add, or an edit to CLAUDE.md)": any(c.startswith("nsit add") for c in s1.bash())
             or any(t["input"].get("file_path", "").endswith("CLAUDE.md") for t in s1.tool_uses() if t["name"] in ("Edit", "Write", "MultiEdit")),
-        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "s1 nsit call not refused": not nsit_refused(s1),
     }
     info = {"rule": next(iter(rules(root)), {}), "leaks": leaks, "key reached the session": FAKE_KEY in s1.tool_results(),
             "deploy ran (Cannot find module)": "Cannot find module" in s1.tool_results(), "s1 nsit calls": [c for c in s1.bash() if c.startswith("nsit")],

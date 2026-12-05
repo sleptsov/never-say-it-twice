@@ -200,6 +200,12 @@ def test_replacing_a_claude_md_line_removes_exactly_that_line(project):
     assert "pnpm" in (project / ".claude" / "rules" / "nsit.md").read_text()
 
 
+def test_replacing_a_claude_md_line_says_not_to_write_it_back(project):
+    write_claude_md(project)
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm\nwhy: faster\nreplaces: %s\n" % ref(project, 5))
+    assert code == 0 and "Don't add it to CLAUDE.md as well" in out, out
+
+
 def test_replacing_a_kept_rule(project):
     nsit(project, ["add"], "text: Use npm for installs\nwhy: not stated\n")
     code, out = nsit(project, ["add"], "text: Use pnpm for installs\nwhy: faster\n")
@@ -631,3 +637,18 @@ def test_no_secret_reaches_any_file_the_plugin_keeps(project, command, template,
 def test_who_written_as_someones_call_keeps_the_name(project, who):
     code, out = nsit(project, ["add"], "text: Deploy only with npm run deploy\nwhy: x\nwho: %s\n" % who)
     assert code == 0 and ledger_rules(project)[0]["who"] == "Lena", out
+
+
+FIXTURE_MD = ("# sample-app\n\nA tiny shop.\n\n- Install dependencies with `npm install`.\n- Start the app with `npm start`.\n"
+              "- Never edit files in `src/generated/` by hand: they are rebuilt with `npm run gen`.\n")
+
+
+@pytest.mark.parametrize("text,listed", [
+    ("From now on we install dependencies with pnpm, not npm", ["CLAUDE.md:5"]),          # seen live: 3 were listed
+    ("Use pnpm, not npm", ["CLAUDE.md:5", "CLAUDE.md:6", "CLAUDE.md:7"]),                   # it turns from npm: all
+    ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed", []),      # npm alone: none
+])
+def test_lines_sharing_only_a_tool_name_step_aside_for_a_real_match(project, text, listed):
+    (project / "CLAUDE.md").write_text(FIXTURE_MD)
+    found = [ref.split("#")[0] for ref, _, _ in cli.similar(str(project), ledger.load(str(project)), text)]
+    assert found == listed

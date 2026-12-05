@@ -221,6 +221,11 @@ def test_infer_check(repo, until, check):
     ("Specs live in `src/**/*.spec.js`; config in `jest.config.js`.", [("path", "src/"), ("path", "jest.config.js")]),
     ("Never commit `.env`; build with `make build`; `git log --oneline` for history.", [("make", "build")]),
     ("See `~/.config/app` and `$HOME/x` and `/etc/hosts`.", []),
+    # Seen on a public repo: a line that says a file is absent names it on purpose, so it is not stale.
+    ("no `pyproject.toml`. Both `ruff check` and `ruff format --check` run in CI.", []),
+    ("Config lives in `ruff.toml`, not `setup.cfg`; it moved to `src/api/` (was `lib/api/`).",
+     [("path", "ruff.toml"), ("path", "src/api/")]),
+    ("Use `src/new/` instead of the old `legacy/` folder; `scripts/deploy.sh` is gone.", [("path", "src/new/")]),
 ])
 def test_anchors(line, named):
     assert checks.anchors(line) == named

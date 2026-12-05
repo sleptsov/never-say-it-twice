@@ -146,7 +146,12 @@ def similar(root, data, text):
              for r in data["rules"] if r["status"] == "active" and not r["file"] and checks.overlaps(text, r["text"])]
     found += [(line_ref(rel, n, line), rel, line) for rel, n, line in checks.instruction_lines(root, ledger.MARKER)
               if checks.overlaps(text, line)]
-    return found
+    # Seen live: lines that share only "npm" with a pnpm rule crowded the list, and Claude chose new: yes over the
+    # one line to replace. A tool name alone counts only when nothing shares a real word, and the new rule turns
+    # from that tool: "use pnpm, not npm".
+    shared = lambda f: checks.tokens(text) & checks.tokens(f[2])  # noqa: E731
+    negated = checks.tokens(" ".join(re.findall(r"\b(?:not|instead of|no longer|rather than|never)\s+(\S+)", text, re.I)))
+    return [f for f in found if shared(f) - checks.WEAK] or [f for f in found if shared(f) & negated]
 
 
 def show(out, found):
@@ -277,9 +282,11 @@ def cmd_add(root, raw, out):
             out.write("Not recorded yet. These may already say the same thing, or contradict it:\n")
             show(out, found)
             out.write("Run nsit add again with the same lines plus one of:\n"
-                      "  replaces: <ref from the list>   only for lines the new rule makes outdated: they are removed;"
-                      " several: a, b\n"
-                      "  new: yes   if it is a separate rule and those stay as they are\n"
+                      "  replaces: <ref from the list>   for lines the new rule makes outdated or that already say the same"
+                      " thing: they are removed, so one line remains, with who and why; several: a, b\n"
+                      "  new: yes   only if it is a separate rule and those stay true as they are: then both are kept\n"
+                      "A line the person's words make outdated is not yours to keep: by telling you, they already decided."
+                      " Replace it; don't ask them first.\n"
                       "If the person said one of these was broken again, don't record it twice: nsit enforce with "
                       "rule: <ref from the list> (nsit help shows the format)\n")
             return 1
@@ -350,6 +357,9 @@ def cmd_add(root, raw, out):
                           % (ledger.blocked(r), rule["id"]))
     for line in removed:
         out.write("Removed %s\n" % line)
+    if removed and not rule["paths"] and not rule["commands"]:  # seen live: Claude wrote it back into CLAUDE.md
+        out.write("The new rule takes its place: .claude/rules/nsit.md loads in every session, like CLAUDE.md. Don't "
+                  "add it to CLAUDE.md as well: it would be there twice.\n")
     for note in notes:
         out.write(note + "\n")
     if secret:

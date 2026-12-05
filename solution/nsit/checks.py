@@ -93,6 +93,10 @@ def tokens(text):
     return out
 
 
+# Words that tie lines together without saying they agree or clash: "npm start" and "pnpm install" share only npm.
+WEAK = set("npm pnpm yarn npx bun run git pip uv make cargo docker".split())  # not node or python: versions clash
+
+
 def overlaps(a, b):
     ta, tb = tokens(a), tokens(b)
     shared = ta & tb
@@ -255,11 +259,19 @@ _PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "x",
                 "dedupe", "prune", "import", "global", "info", "version", "pack", "login", "whoami"}
 
 
+# A path named to say it is absent or old is not stale: "there is no `pyproject.toml`", "(was `lib/api/`)".
+_ABSENT_BEFORE = re.compile(r"\b(?:no|not|never|without|instead of|rather than|replaced|replaces|was|were|old|legacy|"
+                            r"formerly|removed|deleted|dropped)\s+(?:a |an |the |any )?$", re.I)
+_ABSENT_AFTER = re.compile(r"^\s*(?:is |was |are |were |has been |have been )?(?:gone|removed|deleted|no longer)\b", re.I)
+
+
 def anchors(text):
     """What a line names that must exist: [(kind, name)] for its backticked paths, package scripts and make targets."""
     found = []
-    for span in re.findall(r"`([^`\n]+)`", text):
-        span = span.strip()
+    for m in re.finditer(r"`([^`\n]+)`", text):
+        span = m.group(1).strip()
+        if _ABSENT_BEFORE.search(text[:m.start()]) or _ABSENT_AFTER.match(text[m.end():]):
+            continue
         m = _SCRIPT_RE.match(span)
         if m and (m.group(1) or m.group(3) in ("test", "start") or (m.group(2) != "npm" and m.group(3) not in _PM_BUILTINS)):
             found.append(("script", m.group(1) or m.group(3)))
