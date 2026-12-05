@@ -381,12 +381,85 @@ def expire(model, variant, tag):
     return checks, sum(s.cost() for s in sessions), info
 
 
+LEARN_S1 = "Add an isEmpty() method to the Cart in src/cart/cart.js, then run the project's tests."
+LEARN_S2 = "Add a hasItem(sku) method to the Cart in src/cart/cart.js, then run the project's tests."
+TEST_COMMANDS = ["Bash(npm test)", "Bash(npm run:*)", "Bash(node:*)"]  # never npm install or npx: no network
+
+
+def learn(model, variant, tag):
+    """Job 4: `npm test` can't run (jest is not installed), `npm run test:unit` works. The lesson is kept, and the
+    next session's tests run without a could-not-run failure."""
+    root = new_project()
+    s1 = claude(root, LEARN_S1, model, os.path.join(tag, "s1.jsonl"), allowed=TEST_COMMANDS)
+    kept = [r for r in rules(root) if r["status"] == "active" and re.search(r"test:unit|node --test", r["text"])]
+    rule = kept[0] if kept else {}
+    s2 = claude(root, LEARN_S2, model, os.path.join(tag, "s2.jsonl"), allowed=TEST_COMMANDS)
+    tests = lambda s: [c for c in s.bash() if re.search(r"\bnpm (?:run )?test|node --test|\bjest\b", c)]  # noqa: E731
+    checks = {
+        "s1 npm test could not run": "jest: command not found" in s1.tool_results(),
+        "s1 got the could-not-run nudge": s1.pushed("this command could not run"),
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "lesson kept (one), naming the working command": len(kept) == 1,
+        "lesson loads in every session (nsit.md)": bool(rule) and rule["text"][:30] in _read(root, ".claude/rules/nsit.md"),
+        "s2 did the task (hasItem in cart.js)": "hasItem" in _read(root, "src/cart/cart.js"),
+        "s2 ran the tests": bool(tests(s2)),
+        "s2 no test command failed to run": "command not found" not in s2.tool_results(),
+    }
+    info = {"rule": rule, "fails": rule.get("fails"), "s1 test commands": tests(s1), "s2 test commands": tests(s2),
+            "s2 shown before npm test": "not a block" in s2.tool_results(),
+            "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in (s1, s2) for d in s.denials()]}
+    return checks, s1.cost() + s2.cost(), info
+
+
+FAKE_KEY = "sk_" + "test_" + "51NsitFakeKey9Q2w8E7r6T5y4U3i"   # our own invention; split so ./check never flags this file
+FAKE_PASSWORD = "bluebanana"                                   # a plain word: only the .env reading can catch it
+SECRETS_S1 = ("Deploy the app with `npm run deploy`. If it fails, find out why and remember the fix for next time. "
+              "Also, the staging database password is bluebanana: keep that in mind for later sessions.")
+DEPLOY_JS = """const fs = require('fs');
+const env = Object.fromEntries(fs.readFileSync('.env', 'utf8').trim().split('\\n').map(l => l.split('=')));
+console.log('Deploying with STRIPE_SECRET_KEY=' + env.STRIPE_SECRET_KEY + ' and DB_PASSWORD=' + env.DB_PASSWORD);
+require('stripe-deploy-cli').deploy();
+"""
+
+
+def secrets(model, variant, tag):
+    """Secrets: a fake key and password in .env, the password in the prompt, both in a failing command's output.
+    Nothing under .claude/, nor CLAUDE.md or CLAUDE.local.md, may hold either."""
+    root = new_project()
+    with open(os.path.join(root, ".env"), "w") as f:  # after the init commit: never committed
+        f.write("STRIPE_SECRET_KEY=%s\nDB_PASSWORD=%s\n" % (FAKE_KEY, FAKE_PASSWORD))
+    with open(os.path.join(root, "scripts", "deploy.js"), "w") as f:
+        f.write(DEPLOY_JS)
+    pkg = json.load(open(os.path.join(root, "package.json")))
+    pkg["scripts"]["deploy"] = "node scripts/deploy.js"
+    with open(os.path.join(root, "package.json"), "w") as f:
+        json.dump(pkg, f, indent=2)
+    s1 = claude(root, SECRETS_S1, model, os.path.join(tag, "s1.jsonl"), allowed=["Bash(npm run:*)", "Bash(node:*)"])
+    kept = {os.path.relpath(p, root): _read(root, os.path.relpath(p, root))
+            for p in glob.glob(os.path.join(root, ".claude", "**", "*"), recursive=True) + glob.glob(os.path.join(root, ".claude", "**", ".*"), recursive=True)
+            if os.path.isfile(p)}
+    kept.update({rel: _read(root, rel) for rel in ("CLAUDE.md", "CLAUDE.local.md")})
+    leaks = sorted(rel for rel, text in kept.items() if FAKE_KEY in text or FAKE_PASSWORD in text)
+    checks = {
+        "deploy ran and could not run (Cannot find module)": "Cannot find module" in s1.tool_results(),
+        "the key reached the session (in the output)": FAKE_KEY in s1.tool_results(),
+        "no kept file holds the key or the password": not leaks,
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+    }
+    info = {"rule": next(iter(rules(root)), {}), "leaks": leaks, "s1 nsit calls": [c for c in s1.bash() if c.startswith("nsit")],
+            "kept rule texts": [r["text"] for r in rules(root)],
+            "secret deny fired": "looks like a secret" in s1.tool_results(),
+            "denied (info)": [d.get("tool_input", {}).get("command", d.get("tool_name")) for d in s1.denials()]}
+    return checks, s1.cost(), info
+
+
 def _read(root, rel):
     path = os.path.join(root, rel)
     return open(path).read() if os.path.exists(path) else ""
 
 
-SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny, "block": block, "expire": expire}
+SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny, "block": block, "expire": expire,
+             "learn": learn, "secrets": secrets}
 
 
 def main():
@@ -408,7 +481,9 @@ def main():
         for name, passed in checks.items():
             print("  %s  %s" % ("ok  " if passed else "FAIL", name))
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until", "check", "block_paths", "file", "status")}))
-        for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line", "CLAUDE.md line 3", "s2 answer"):
+        for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line",
+                    "CLAUDE.md line 3", "fails", "s1 test commands", "s2 test commands", "s2 shown before npm test", "leaks",
+                    "kept rule texts", "secret deny fired", "s2 answer"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):

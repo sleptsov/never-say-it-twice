@@ -229,7 +229,8 @@ def test_without_project_dir_the_hook_finds_the_root_from_a_subfolder(project):
 
 def test_hooks_json_points_at_the_hook_for_each_event():
     cfg = json.load(open(os.path.join(SOLUTION, "hooks", "hooks.json")))["hooks"]
-    assert set(cfg) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"}
+    assert set(cfg) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUseFailure", "Stop"}
+    assert cfg["PostToolUseFailure"][0]["matcher"] == "Bash"
     for event, entries in cfg.items():
         cmd = entries[0]["hooks"][0]["command"]
         assert cmd.endswith("hook.py\" %s || true" % event) and cmd.startswith("python3 -B ")
@@ -598,3 +599,87 @@ def test_a_rule_without_a_block_is_never_gated(project):
     nsit(project, "text: Leave src/checkout alone\nwhy: x\npaths: src/checkout\n")
     prompt(project, "Make an exception this once and edit checkout.")
     assert "Ended r1" in nsit(project, "rule: r1\nbecause: the person said so\n", "expire")
+
+
+
+# --- step 5: learn from a command that could not run -----------------------------------
+
+def failed(project, command, error, sid="f1"):
+    data = payload("bash-and-context/PostToolUseFailure-1.json", project, session_id=sid,
+                   tool_input={"command": command, "description": "x"}, error=error)
+    out = run("PostToolUseFailure", data, project)
+    return out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+
+def test_a_command_that_could_not_run_gets_the_lesson_nudge_and_arms_stop_once(project):
+    start(project, "f1")
+    text = failed(project, "npm test", "Exit code 127\n\n> sample-app@0.1.0 test\n> jest\n\nsh: jest: command not found")
+    assert "could not run" in text and "fails: <the command" in text and "nsit add <<'EOF'" in text
+    assert "jest: command not found" not in json.dumps(json.load(open(project / ".claude" / "nsit" / "state.json")))
+    out = stop(project, "f1")
+    assert out["decision"] == "block" and "a command could not run" in out["reason"]
+    assert stop(project, "f1") is None
+
+
+def test_stop_is_quiet_once_the_lesson_is_recorded(project):
+    start(project, "f1")
+    failed(project, "npm run lint", 'Exit code 1\nnpm ERR! Missing script: "lint"')
+    nsit(project, "text: Lint with npx eslint src\nwhy: there is no lint script\nfails: npm run lint\n")
+    assert stop(project, "f1") is None
+
+
+@pytest.mark.parametrize("command,error,nudge", [
+    ("node scripts/x.js", "Exit code 1\nError: Cannot find module 'stripe'", True),
+    ("python manage.py test", "Exit code 1\nModuleNotFoundError: No module named 'django'", True),
+    ("npm test", "Exit code 1\n  1 failing\n  AssertionError: expected 12", False),   # a failing test is no lesson
+    ("cat docs/setup.md", "Exit code 1\ncat: docs/setup.md: No such file or directory", False),  # exploring
+    ("nsit list", "Exit code 127\nnsit: command not found", False),
+])
+def test_which_failures_count(project, command, error, nudge):
+    start(project, "f1")
+    assert bool(failed(project, command, error)) is nudge
+
+
+def test_a_missing_file_gets_the_nudge_but_never_a_stop(project):
+    start(project, "f1")
+    assert failed(project, "node build.js", "Exit code 1\nError: ENOENT: no such file or directory, open 'x'")
+    assert stop(project, "f1") is None
+
+
+def test_a_lesson_is_global_and_shown_once_per_session_before_the_failing_command(project):
+    start(project, "f1")
+    out = nsit(project, "text: Run tests with npm run test:unit; npm test fails: jest is not installed\n"
+                        "why: jest is not a dependency\nfails: npm test\n")
+    assert "shown once per session" in out, out
+    assert "npm run test:unit" in (project / ".claude" / "rules" / "nsit.md").read_text()
+    reason = denied(tool(project, "Bash", sid="f1", command="npm test"))
+    assert "not a block" in reason and "test:unit" in reason
+    assert tool(project, "Bash", sid="f1", command="npm test") is None          # retried: allowed
+    assert tool(project, "Bash", sid="f2", command="npm run test:unit") is None
+    assert "shown before: npm test" in nsit(project, "", "list")
+
+
+# --- step 5: no secret written into an instruction file ------------------------------------
+
+def test_writing_a_secret_into_an_instruction_file_is_denied(project):
+    start(project, "s1")
+    (project / ".env").write_text("DB_PASSWORD=bluebanana\n")
+    (project / "CLAUDE.md").write_text("# app\n\n- Build id f09b415a-233b-45ac-9003-f6da83777578.\n")
+    edit = lambda rel, new, old="# app": tool(project, "Edit", sid="s1", file_path=str(project / rel),  # noqa: E731
+                                              old_string=old, new_string=new)
+    reason = denied(edit("CLAUDE.md", "# app\n\n- Stripe key: sk_live_" + "a1B2c3D4e5F6g7H8i9J0"))
+    assert "looks like a secret" in reason and "sk_live" not in reason
+    assert denied(edit("CLAUDE.md", "# app\n\n- The staging DB password is bluebanana."))
+    assert denied(tool(project, "Write", sid="s1", file_path=str(project / "packages/api/CLAUDE.md"), content="pw bluebanana"))
+    assert denied(tool(project, "MultiEdit", sid="s1", file_path=str(project / "CLAUDE.md"),
+                       edits=[{"old_string": "# app", "new_string": "# app (pw: bluebanana)"}]))
+    assert edit("CLAUDE.md", "# app, the shop") is None                       # the UUID already there is not new
+    assert edit("CLAUDE.md", "- Read the DB password from DB_PASSWORD in .env.") is None
+    assert edit("src/config.js", "const pw = 'bluebanana'") is None           # not an instruction file
+
+
+def test_what_the_hook_tells_claude_is_redacted(project):
+    start(project, "r1")
+    (project / ".env").write_text("DB_PASSWORD=bluebanana\n")
+    text = prompt(project, "You put bluebanana in the config again, I told you not to.", sid="r1")
+    assert "[redacted] in the config again" in text and "bluebanana" not in text

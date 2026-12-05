@@ -1,5 +1,6 @@
 """nsit: the command Claude runs to record and list the project's rules."""
 import hashlib
+import io
 import os
 import re
 import sys
@@ -38,6 +39,9 @@ Record a rule:
 
 To change a rule, record the new version with replaces: <its id>.
 
+When a command could not run and a different one does the job, record the lesson with one more line:
+fails: <the command that could not run, such as: npm test; this rule is then shown once per session before it runs>
+
 When the person says a rule was broken again, block what breaks it (commands, paths, or both):
 %s
 
@@ -52,7 +56,7 @@ Other commands:
 Rules are kept in .claude/nsit/ledger.json and written to .claude/rules/nsit*.md.
 """ % (FORMAT, ENFORCE_FORMAT, EXPIRE_FORMAT)
 
-ADD_KEYS = ("text", "who", "why", "paths", "commands", "until", "replaces", "new")
+ADD_KEYS = ("text", "who", "why", "paths", "commands", "until", "replaces", "new", "fails")
 ENFORCE_KEYS = ("rule", "commands", "paths", "who", "why", "new")
 EXPIRE_KEYS = ("rule", "because", "who")
 REF = r"r\d+|.+:\d+(?:#[0-9a-f]{6})?"
@@ -242,8 +246,13 @@ def cmd_add(root, raw, out):
 
     env = redact.env_values(root)
     secret = any(redact.redact(v, env) != v for v in fields.values())
-    for key in ("who", "paths", "commands", "until", "replaces", "new"):
+    for key in ("who", "paths", "commands", "until", "replaces", "new", "fails"):
         fields[key] = "" if blank(fields.get(key, "")) else fields.get(key, "").strip()
+    fails = split_commands(fields["fails"])
+    broad = ["fails: %s would also match everyday commands such as ls or git status; name the command that could "
+             "not run" % c for c in fails if checks.too_broad_command(c)]
+    if broad:
+        return refuse(out, broad)
     who = person(root, fields["who"])
     paths = split_paths(root, fields["paths"])
     commands = split_commands(fields["commands"])
@@ -297,7 +306,7 @@ def cmd_add(root, raw, out):
                             else "may already be true", why))
             check = ""
     rule = ledger.new_rule(id=ledger.new_id(data), text=text, who=who, when=ledger.today(), why=fields["why"],
-                           paths=paths, commands=commands, until=fields["until"], check=check)
+                           paths=paths, commands=commands, until=fields["until"], check=check, fails=fails)
     if is_global(rule):
         kept = [r for r in data["rules"] if r["status"] == "active" and is_global(r) and r["id"] not in ids]
         if len(kept) >= GLOBAL_CAP:
@@ -326,6 +335,8 @@ def cmd_add(root, raw, out):
         out.write("It is shown before a command matching %s runs.\n" % ", ".join(commands))
     else:
         out.write("It loads at the start of every session.\n")
+    if fails:
+        out.write("Before a command matching %s runs, it is shown once per session.\n" % ", ".join(fails))
     if check:
         out.write("It ends by itself when %s is true (checked at session start and when the person writes).\n" % check)
     elif rule["until"]:
@@ -341,7 +352,7 @@ def cmd_add(root, raw, out):
     for note in notes:
         out.write(note + "\n")
     if secret:
-        out.write("A secret was removed from it before saving.\n")
+        out.write("Removed what looked like a secret before saving it.\n")
     out.write("To change it later, record the new version with replaces: %s\n" % rule["id"])
     return 0
 
@@ -413,7 +424,7 @@ def cmd_enforce(root, raw, out):
     if rule["file"]:
         out.write("The line stays in %s as it is; the ledger only keeps what it blocks.\n" % rule["file"])
     if secret:
-        out.write("A secret was removed from it before saving.\n")
+        out.write("Removed what looked like a secret before saving it.\n")
     out.write("Only the person can lift it, by asking to change or end the rule.\n")
     return 0
 
@@ -482,7 +493,7 @@ def cmd_expire(root, raw, out):
         out.write("It no longer loads in later sessions.\n")
     out.write("The ledger keeps it, with why it ended.\n")
     if secret:
-        out.write("A secret was removed from it before saving.\n")
+        out.write("Removed what looked like a secret before saving it.\n")
     return 0
 
 
@@ -491,7 +502,7 @@ def cmd_list(root, out):
     if not rules:
         out.write("No rules recorded yet.\n")
     for r in rules:
-        scope = r["paths"] + ["when running: %s" % c for c in r["commands"]]
+        scope = r["paths"] + ["when running: %s" % c for c in r["commands"]] + ["shown before: %s" % c for c in r["fails"]]
         out.write("%s%s\n" % (ledger.rule_line(r), " [%s]" % ", ".join(scope) if scope else ""))
     return 0
 
@@ -507,18 +518,18 @@ def main(argv, stdin=None, out=None, cwd=None):
     if not ledger.usable_root(root):
         out.write("nsit: run it from inside a project folder, not your home folder.\n")
         return 1
-    try:
-        if command == "add":
-            raw = "" if stdin.isatty() else stdin.read()
-            return cmd_add(root, raw, out)
-        if command == "enforce":
-            return cmd_enforce(root, "" if stdin.isatty() else stdin.read(), out)
-        if command == "expire":
-            return cmd_expire(root, "" if stdin.isatty() else stdin.read(), out)
-        if command == "list":
-            return cmd_list(root, out)
-    except ValueError as e:
-        out.write("nsit: %s is not readable (%s). Fix or delete it.\n" % (ledger.LEDGER, e))
-        return 1
+    commands = {"add": cmd_add, "enforce": cmd_enforce, "expire": cmd_expire}
+    if command in commands or command == "list":
+        printed = io.StringIO()  # everything nsit prints is redacted too: it lands in Claude's transcript
+        try:
+            if command == "list":
+                code = cmd_list(root, printed)
+            else:
+                code = commands[command](root, "" if stdin.isatty() else stdin.read(), printed)
+        except ValueError as e:
+            printed.write("nsit: %s is not readable (%s). Fix or delete it.\n" % (ledger.LEDGER, e))
+            code = 1
+        out.write(redact.redact(printed.getvalue(), redact.env_values(root)))
+        return code
     out.write("nsit: unknown command %r\n\n%s" % (command, HELP))
     return 1

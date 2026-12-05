@@ -13,7 +13,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nsit import checks, cli, ledger  # noqa: E402
+from nsit import checks, cli, ledger, redact  # noqa: E402
 
 PLUGIN = "never-say-it-twice"
 EDITS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -49,6 +49,12 @@ BACK = re.compile(r"\b(?:works (?:again|now)|is (?:fixed|back|installed)|(?:fixe
 
 # An exception is not an end: "make an exception this once" never lets Claude lift a block (no allow-once).
 EXCEPTION = re.compile(r"\b(?:exception|this once|just once|one[- ]time|only this time|just this time)\b", re.I)
+
+# A command that could not run at all: a lesson about how the project works, not a failing test.
+CANNOT_RUN = re.compile(r"\AExit code 12[67]\b|command not found|Missing script|Cannot find module|No module named", re.I | re.M)
+MAYBE_MISSING = re.compile(r"No such file or directory|ENOENT", re.I)  # often just exploring: a nudge, never a Stop
+EXPLORING = {"cat", "ls", "grep", "rg", "head", "tail", "test", "[", "find", "cd", "stat", "file", "wc", "less", "tree"}
+INSTRUCTION_FILE = re.compile(r"(?:^|/)CLAUDE(?:\.local)?\.md$|^\.claude/rules/.+\.md$")
 
 SUBCOMMANDS = ("add", "enforce", "expire", "list", "help")
 _FIRST = re.compile(r"^nsit(?: +(%s))?(?: +[A-Za-z0-9_.:/@=-]+)*(?: *<< *(['\"])([A-Za-z_][A-Za-z0-9_]*)\2)? *$"
@@ -102,6 +108,27 @@ STALE_TEXT = ("%s: these instruction lines name something that is gone (the code
 STALE_STOP_TEXT = ("%s: changes made in this session left these instruction lines naming something that is gone:\n%s\n"
                    "Update each line to match the code (edit it in its file; for a line under .claude/ or a rule kept "
                    "by nsit, `nsit add` with replaces: <ref>), or tell the person why it should stay.")
+
+
+FAIL_TEXT = ("%s: this command could not run. If the same command still fails and a different one does the job, "
+             "record the lesson once it worked, so later sessions don't fail the same way:\n"
+             "nsit add <<'EOF'\n"
+             "text: <what works, and what fails, such as: Run tests with `npm run test:unit`; `npm test` fails: jest is not installed>\n"
+             "why: <why it fails, in your own words; never paste the output>\n"
+             "fails: <the command that could not run, such as: npm test; the rule is then shown before it runs>\n"
+             "EOF\n"
+             "Record nothing for a typo, an install or setup step, or something you fixed in this task.")
+
+FAIL_STOP_TEXT = ("%s: a command could not run in this session, and nothing was recorded. If a different command did the "
+                  "job, record the lesson now with `nsit add` (text: what works and what fails, why, and fails: the "
+                  "command that could not run; `nsit help` shows the format). If it was a typo, an install step or "
+                  "something you fixed, record nothing. Either way, end with one short line and do not repeat your "
+                  "earlier answer." % PLUGIN)
+
+SECRET_TEXT = ("%s denied this call: the new text of %s holds what looks like a secret (an .env value, a key, a token "
+               "or a password). Instruction files are kept between sessions and often committed: write where the "
+               "secret lives (the variable's name), never its value. If it is not a secret (an id or a hash), tell "
+               "the person, so they can add it themselves.")
 
 
 def nsit_calls(command):
@@ -213,6 +240,18 @@ def stale_list(found):
     return "\n".join("  %s  %s (%s)" % (ref, line, "; ".join(problems)) for ref, _, line, problems in found[:10])
 
 
+def adds_secret(root, rel, tool, args):
+    """True if the call leaves more secrets in the file than were there: a UUID already in CLAUDE.md is not new."""
+    path = os.path.join(os.path.realpath(root), rel)
+    before = open(path, encoding="utf-8", errors="replace").read() if os.path.isfile(path) else ""
+    after = args.get("content", "") if tool == "Write" else before
+    for e in (args.get("edits") or [args]) if tool != "Write" else []:
+        old, new = e.get("old_string", ""), e.get("new_string", "")
+        after = after.replace(old, new) if e.get("replace_all") else after.replace(old, new, 1)
+    env = redact.env_values(root)
+    return redact.redact(after, env).count(redact.MARK) > redact.redact(before, env).count(redact.MARK)
+
+
 def relative(root, path):
     """path relative to the project, or None if outside. realpath on both: on macOS /var is /private/var."""
     real_root = os.path.realpath(root)
@@ -315,8 +354,11 @@ def handle(event, payload, root):
             answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
                                              "permissionDecisionReason": BLOCK_TEXT % (
                                                  PLUGIN, "\n".join(ledger.rule_line(r) for r in broken))}}
+        elif tool in ("Write", "Edit", "MultiEdit") and rel and INSTRUCTION_FILE.search(rel) and adds_secret(root, rel, tool, args):
+            answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
+                                             "permissionDecisionReason": SECRET_TEXT % (PLUGIN, rel)}}
         elif tool == "Bash":
-            new = unseen(s, [r for r in rules if r["commands"] and checks.command_matches(r["commands"], command)])
+            new = unseen(s, [r for r in rules if checks.command_matches(r["commands"] + r["fails"], command)])
             if new:
                 answer = show_first(event, new, "running this command")
         elif tool == "Read" and rel:
@@ -325,6 +367,14 @@ def handle(event, payload, root):
             new = unseen(s, [r for r in rules if r["paths"] and checks.path_matches(r["paths"], rel)])
             if new:
                 answer = show_first(event, new, "creating %s" % rel)
+
+    elif event == "PostToolUseFailure" and payload.get("tool_name") == "Bash" and not payload.get("is_interrupt"):
+        command, error = payload.get("tool_input", {}).get("command", "").strip(), payload.get("error", "")
+        first = command.split()[0] if command else ""
+        if first not in EXPLORING and first != "nsit" and (CANNOT_RUN.search(error) or MAYBE_MISSING.search(error)):
+            if CANNOT_RUN.search(error):
+                s["failed_at"] = time.time()  # only the time: never the command or its output
+            answer = context(event, FAIL_TEXT % PLUGIN)
 
     elif event == "Stop" and not payload.get("stop_hook_active") and not s.get("stop_asked"):
         reasons = []  # one Stop block per session at most: each costs the person a turn
@@ -335,6 +385,8 @@ def handle(event, payload, root):
                 reasons.append(STALE_STOP_TEXT % (PLUGIN, stale_list(new)))
         if s.get("cue_at", 0) > state.get("last_add", 0):
             reasons.append(STOP_TEXT)
+        if s.get("failed_at", 0) > state.get("last_add", 0):
+            reasons.append(FAIL_STOP_TEXT)
         if reasons:
             s["stop_asked"] = True
             answer = {"decision": "block", "reason": "\n\n".join(reasons)}
@@ -350,8 +402,8 @@ def main(argv):
         start = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
         root = start if os.environ.get("CLAUDE_PROJECT_DIR") else ledger.find_root(start)
         answer = handle(argv[1], payload, root)
-        if answer:
-            print(json.dumps(answer))
+        if answer:  # what the plugin tells Claude is redacted too: it lands in the session transcript
+            print(redact.redact(json.dumps(answer), redact.env_values(root)))
     except Exception:
         pass  # fail open: the session must never break because of this plugin
     return 0

@@ -9,6 +9,9 @@
     "PreToolUse": [
       { "matcher": "Bash|Read|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/nsit/hook.py\" PreToolUse || true", "timeout": 10 }] }
     ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/nsit/hook.py\" PostToolUseFailure || true", "timeout": 10 }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/nsit/hook.py\" Stop || true", "timeout": 10 }] }
     ]

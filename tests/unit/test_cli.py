@@ -105,7 +105,7 @@ def test_bad_input_records_nothing_and_shows_the_format(project, stdin, error):
 def test_a_secret_in_a_rule_is_removed_everywhere_and_reported(project):
     (project / ".env").write_text("DB_PASSWORD=plum-tart-77\n")
     code, out = nsit(project, ["add"], "text: Connect with password plum-tart-77 and token " + "ghp_" + "Ab3" * 12 + "\nwhy: not stated\n")
-    assert code == 0 and "A secret was removed" in out
+    assert code == 0 and "Removed what looked like a secret" in out
     for f in (project / ".claude").rglob("*"):
         if f.is_file():
             assert "plum-tart-77" not in f.read_text() and "ghp_" not in f.read_text(), f
@@ -594,3 +594,34 @@ def test_expire_keeps_a_name_as_who_never_an_email_or_a_blank(project, who):
     assert code == 0, out
     assert ledger_rules(project)[0]["ended"] == "%s, Test Person: the switch shipped" % ledger.today()
     assert "@" not in (project / ".claude" / "nsit" / "ledger.json").read_text()
+
+
+# --- step 5: adversarial secrets, every command and field --------------------------------
+
+TOKEN = "sk-ant-api03-" + "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0Lz"
+SECRETS = [TOKEN, "bluebanana", "p@ss w0rd!x", "hunter2xyz"]
+FIELDS_WITH = [
+    ("add", "text: Use the key {s} for staging\nwhy: x\n"),
+    ("add", "text: Use pnpm\nwhy: Lena said the password is {s}\n"),
+    ("add", "text: Use pnpm\nwhy: x\nwho: {s}\n"),
+    ("add", "text: Leave it alone\nwhy: x\npaths: {s}\n"),
+    ("add", "text: Push carefully\nwhy: x\ncommands: git push {s}\n"),
+    ("add", "text: Freeze checkout\nwhy: x\nuntil: the key {s} is rotated\n"),
+    ("add", "text: Run tests with npm run test:unit\nwhy: x\nfails: npm test --token {s}\n"),
+    ("add", "text: Deploy with the staging key\nwhy: the key is\n  {s}\n"),            # a value continued on a line
+    ("enforce", "rule: Never print {s}\ncommands: npm run deploy\nwhy: x\nnew: yes\n"),
+    ("enforce", "rule: Don't run npm test\ncommands: npm test\nwhy: token is {s}\n"),
+]
+
+
+@pytest.mark.parametrize("command,template", FIELDS_WITH)
+@pytest.mark.parametrize("secret", SECRETS)
+def test_no_secret_reaches_any_file_the_plugin_keeps(project, command, template, secret):
+    (project / ".env").write_text('DB_PASSWORD=bluebanana\nAPI_TOKEN="p@ss w0rd!x"\n')
+    code, out = nsit(project, [command], template.format(s=secret))
+    if command == "add" and code == 0:
+        nsit(project, ["expire"], "rule: r1\nbecause: rotated, the old password is {s}\n".format(s=secret))
+    kept = "".join(p.read_text() for p in (project / ".claude").rglob("*") if p.is_file())
+    for value in SECRETS[:3] + (["hunter2xyz"] if "password is" in template or "token is" in template else []):
+        assert value not in kept, (value, kept)
+    assert secret not in out or secret == "hunter2xyz"   # what nsit prints is redacted too; a bare word can't be told
