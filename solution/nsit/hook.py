@@ -51,9 +51,12 @@ BACK = re.compile(r"\b(?:works (?:again|now)|is (?:fixed|back|installed)|(?:fixe
 EXCEPTION = re.compile(r"\b(?:exception|this once|just once|one[- ]time|only this time|just this time)\b", re.I)
 
 # A command that could not run at all: a lesson about how the project works, not a failing test.
-CANNOT_RUN = re.compile(r"\AExit code 12[67]\b|command not found|Missing script|Cannot find module|No module named", re.I | re.M)
+# In the output of a call that "succeeded" too: `npm test 2>&1 | tail` exits 0 with tail's code (seen live).
+CANNOT_RUN_OUTPUT = re.compile(r"command not found|Missing script|Cannot find module|No module named", re.I)
+CANNOT_RUN = re.compile(r"\AExit code 12[67]\b|" + CANNOT_RUN_OUTPUT.pattern, re.I | re.M)
 MAYBE_MISSING = re.compile(r"No such file or directory|ENOENT", re.I)  # often just exploring: a nudge, never a Stop
-EXPLORING = {"cat", "ls", "grep", "rg", "head", "tail", "test", "[", "find", "cd", "stat", "file", "wc", "less", "tree"}
+EXPLORING = {"cat", "ls", "grep", "rg", "head", "tail", "test", "[", "find", "cd", "stat", "file", "wc", "less", "tree",
+             "echo", "printf", "git"}
 INSTRUCTION_FILE = re.compile(r"(?:^|/)CLAUDE(?:\.local)?\.md$|^\.claude/rules/.+\.md$")
 
 SUBCOMMANDS = ("add", "enforce", "expire", "list", "help")
@@ -368,11 +371,17 @@ def handle(event, payload, root):
             if new:
                 answer = show_first(event, new, "creating %s" % rel)
 
-    elif event == "PostToolUseFailure" and payload.get("tool_name") == "Bash" and not payload.get("is_interrupt"):
-        command, error = payload.get("tool_input", {}).get("command", "").strip(), payload.get("error", "")
+    elif event in ("PostToolUse", "PostToolUseFailure") and payload.get("tool_name") == "Bash" and not payload.get("is_interrupt"):
+        command = payload.get("tool_input", {}).get("command", "").strip()
         first = command.split()[0] if command else ""
-        if first not in EXPLORING and first != "nsit" and (CANNOT_RUN.search(error) or MAYBE_MISSING.search(error)):
-            if CANNOT_RUN.search(error):
+        if event == "PostToolUse":  # read for the strong phrases only: the exit code is not there
+            out = payload.get("tool_response") or {}
+            out = "%s\n%s" % (out.get("stdout", ""), out.get("stderr", "")) if isinstance(out, dict) else str(out)
+            strong, weak = CANNOT_RUN_OUTPUT.search(out), None
+        else:
+            strong, weak = CANNOT_RUN.search(payload.get("error", "")), MAYBE_MISSING.search(payload.get("error", ""))
+        if first not in EXPLORING and first != "nsit" and (strong or weak):
+            if strong:
                 s["failed_at"] = time.time()  # only the time: never the command or its output
             answer = context(event, FAIL_TEXT % PLUGIN)
 

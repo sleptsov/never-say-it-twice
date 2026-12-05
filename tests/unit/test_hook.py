@@ -229,8 +229,8 @@ def test_without_project_dir_the_hook_finds_the_root_from_a_subfolder(project):
 
 def test_hooks_json_points_at_the_hook_for_each_event():
     cfg = json.load(open(os.path.join(SOLUTION, "hooks", "hooks.json")))["hooks"]
-    assert set(cfg) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUseFailure", "Stop"}
-    assert cfg["PostToolUseFailure"][0]["matcher"] == "Bash"
+    assert set(cfg) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}
+    assert cfg["PostToolUseFailure"][0]["matcher"] == "Bash" == cfg["PostToolUse"][0]["matcher"]
     for event, entries in cfg.items():
         cmd = entries[0]["hooks"][0]["command"]
         assert cmd.endswith("hook.py\" %s || true" % event) and cmd.startswith("python3 -B ")
@@ -683,3 +683,31 @@ def test_what_the_hook_tells_claude_is_redacted(project):
     (project / ".env").write_text("DB_PASSWORD=bluebanana\n")
     text = prompt(project, "You put bluebanana in the config again, I told you not to.", sid="r1")
     assert "[redacted] in the config again" in text and "bluebanana" not in text
+
+
+
+def succeeded(project, command, stdout, sid="f1"):
+    data = payload("bash-and-context/PostToolUse-1.json", project, session_id=sid, tool_name="Bash",
+                   tool_input={"command": command, "description": "x"},
+                   tool_response={"stdout": stdout, "stderr": "", "interrupted": False, "isImage": False})
+    out = run("PostToolUse", data, project)
+    return out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+
+def test_a_piped_command_that_could_not_run_is_noticed_too(project):
+    """Seen live: `npm test 2>&1 | tail -30` exits 0 (tail's code), so no PostToolUseFailure comes."""
+    start(project, "f1")
+    assert "could not run" in succeeded(project, "npm test 2>&1 | tail -30", "> jest\nsh: jest: command not found")
+    assert stop(project, "f1")["decision"] == "block"
+
+
+@pytest.mark.parametrize("command,stdout", [
+    ("npm run test:unit 2>&1 | tail -5", "# pass 1\n# fail 0"),
+    ("grep -rn 'Cannot find module' docs", "docs/faq.md:3: Cannot find module errors mean..."),
+    ("echo command not found", "command not found"),
+    ("ls nope 2>&1 | head", "ls: nope: No such file or directory"),          # weak phrases never count here
+])
+def test_successful_output_without_a_could_not_run_phrase_is_left_alone(project, command, stdout):
+    start(project, "f1")
+    assert succeeded(project, command, stdout) == ""
+    assert stop(project, "f1") is None
