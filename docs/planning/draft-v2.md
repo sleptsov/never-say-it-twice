@@ -11,11 +11,11 @@ Python 3.9+, stdlib only at runtime. Full layout and steps: `docs/planning/plan.
 ```
 solution/
   .claude-plugin/plugin.json
-  hooks/hooks.json        SessionStart, UserPromptSubmit, PreToolUse (Bash, Read, Write, Edit, MultiEdit, NotebookEdit), PostToolUseFailure (Bash), Stop
+  hooks/hooks.json        SessionStart, UserPromptSubmit, PreToolUse (Bash, Read, Write, Edit, MultiEdit, NotebookEdit), PostToolUse and PostToolUseFailure (Bash), Stop
   bin/nsit                CLI on Claude's PATH: add | enforce | expire | list | help
   nsit/                   redact, ledger (with render), checks (conditions, anchors, matching), hook, cli
 ```
-- **Ledger (source of truth):** `.claude/nsit/ledger.json` in the project, meant to be committed. Per rule: id, text, who, when, why, paths[], commands[], words[], until (the person's words), check (the same as something the plugin can test, or empty), block_commands[] and block_paths[] (what breaks it: denied), status (active | expired | replaced), replaces, ended (when, who and why it ended). A rule whose line already exists in the project's `CLAUDE.md` also names that file, and is not rendered a second time.
+- **Ledger (source of truth):** `.claude/nsit/ledger.json` in the project, meant to be committed. Per rule: id, text, who, when, why, paths[], commands[], words[], until (the person's words), check (the same as something the plugin can test, or empty), fails[] (commands that could not run: the rule is shown before them), block_commands[] and block_paths[] (what breaks it: denied), status (active | expired | replaced), replaces, ended (when, who and why it ended). A rule whose line already exists in the project's `CLAUDE.md` also names that file, and is not rendered a second time.
 - **State (local):** `.claude/nsit/state.json`, git-ignored. Per-session flags (rules already shown, a cue with no record, a command that could not run), when the person last wrote, when each rule last denied a call, and hashes of the stale lines seen at session start. Old sessions are pruned at SessionStart. The committed ledger never changes because a rule fired.
 - **Rendered files (what Claude reads):** global rules in `.claude/rules/nsit.md` (no frontmatter, loads at session start). Scoped rules in `.claude/rules/nsit-<slug>.md` with `paths:` frontmatter, one file per set of globs. Both are owned whole and regenerated from the ledger on every change. `CLAUDE.md` is changed only to replace or remove an outdated line.
 - **Write path:** Claude runs the CLI with a quoted heredoc of `key: value` lines, so free text needs no shell quoting. The PreToolUse hook approves a command made only of plain `nsit` calls (joined by newlines, `&&` or `;`; the last call on a line may read a quoted heredoc, which ends at the first line equal to its delimiter). Any other program, expansion or redirection in the same call sends the whole command to the normal permission prompt. Every call prints what it changed and where.
@@ -55,10 +55,11 @@ solution/
    - Moment: `commands:` patterns. A command rule is kept in the ledger only, never in an always-loaded file, and arrives as a soft deny before the first matching command in a session.
    - A prompt that names a scoped folder ("checkout") brings that folder's rules in with the prompt. Prompt words beyond folder names: not done.
 4. **Learn from what went wrong.**
-   - PostToolUseFailure on Bash. When a command could not run at all (exit 126 or 127, a missing script, module or file), the hook adds a nudge: when you find what works, record it. A failing test is not a lesson.
-   - Claude pairs the failure with the fix. No matching in code.
-   - Stop: if such a failure happened and nothing was recorded, ask once.
-   - The lesson is a global rule ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed"). The failing command can get a block pattern (`nsit enforce`), so the next attempt is denied, with the working command.
+   - PostToolUseFailure on Bash, and PostToolUse on Bash too: `npm test 2>&1 | tail` exits 0 with tail's code, so a piped failure never reaches PostToolUseFailure (seen live; owner's decision, step 5). A command that could not run at all (exit 126 or 127; "command not found", "Missing script", "Cannot find module", "No module named" in the output) gets a nudge with the `nsit add` format and arms the Stop check. "No such file or directory" gets only the nudge, and exploring commands (`cat`, `ls`, `grep`, `echo`, `git`…) and `nsit` itself never count. A failing test is not a lesson.
+   - Claude pairs the failure with the fix. No matching in code. The nudge says to record nothing for a typo, an install or setup step, or something fixed in the task.
+   - Stop: if such a failure happened and nothing was recorded, ask once (the one Stop block per session).
+   - The lesson is a global rule ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed") with `fails: npm test`. It loads in every session, and before a command matching `fails` runs, it is shown once per session as a soft deny. No hard block (owner's decision, step 5): on a fresh clone the likeliest failure is a missing `npm install`, and a hard block would deny the right command in every later session. A command that keeps failing gets a hard block only as an extension (plan step 7).
+   - `state.json` keeps only the time of the failure, never the command or its output.
 5. **Keep the instructions clean.**
    - `nsit add` searches every instruction file for overlapping lines (same scope and shared words), not only the ledger, and prints them.
    - It refuses until Claude chooses `replaces:` (a rule id, or `file:line` of an instruction line) or `new: yes` (offered only in the refusal text). The CLI removes the replaced line, also from the project's `CLAUDE.md`, and changes nothing else in that file.
@@ -79,7 +80,8 @@ solution/
 - **`.env*` is read in memory only**, to refuse to write any value from it. Nothing from it is stored or shown to Claude.
 - **Never stored:** command output, the person's raw words (`quote` is gone), anything from a payload path (the username hides in `transcript_path`). Paths are kept relative to the project.
 - **Not used:** `CLAUDE_PLUGIN_DATA`, logs, network.
-- **Claude writing a secret itself:** PreToolUse denies an Edit or Write to an instruction file when the new text holds a secret.
+- **Claude writing a secret itself:** PreToolUse denies a Write, Edit or MultiEdit to an instruction file (`CLAUDE.md`, `CLAUDE.local.md`, nested `CLAUDE.md`, `.claude/rules/*.md`) when the file would hold more secrets after the call than before, so a UUID already there is not new. The reason never repeats the value.
+- **What the plugin prints is redacted too:** every `nsit` output and every hook answer, since both land in the session transcript. (Found by the adversarial tests: `nsit add` echoed `paths:` and `commands:` unredacted.)
 - Over-redacting costs a word in a rule. A leak costs the try.
 
 | Where the plugin writes | What it holds |
