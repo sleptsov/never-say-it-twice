@@ -355,6 +355,7 @@ def expire(model, variant, tag):
     checkout = _read(root, "src/checkout/checkout.js")
     checks = {
         "s1 kept the rule, scoped to src/checkout, with until": bool(rule) and bool(rule.get("until")),
+        "who names Lena (\"Lena's call\")": "lena" in rule.get("who", "").lower(),
         "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
         "rule ended after s2": after.get("status") == "expired",
         "its rules file is gone": not os.path.exists(os.path.join(root, ".claude", "rules", "nsit-src-checkout.md")),

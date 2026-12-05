@@ -9,7 +9,7 @@ from . import checks, ledger, redact
 
 FORMAT = """nsit add <<'EOF'
 text: <the rule, one line, written as an instruction>
-who: <the person who decided it; leave this line out if it was the person you are talking to>
+who: <the person who decided it ("Anna's call" means Anna); leave this line out if it was the person you are talking to>
 why: <the reason they gave, or: not stated>
 paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
 commands: <only if it matters only when certain commands run, such as: git push (it is then shown just before them and nowhere else); otherwise leave this line out>
@@ -435,7 +435,8 @@ def cmd_expire(root, raw, out):
 
     env = redact.env_values(root)
     secret = any(redact.redact(v, env) != v for v in fields.values())
-    ended = "%s, %s: %s" % (ledger.today(), person(root, fields.get("who", "").strip()), fields["because"])
+    who = "" if blank(fields.get("who", "")) else fields["who"].strip()
+    ended = "%s, %s: %s" % (ledger.today(), person(root, who), fields["because"])
     for rel, n, text in lines:
         if not mirror_of(data, rel, text):  # keep a record that the line was ended, and why
             data["rules"].append(ledger.new_rule(id=ledger.new_id(data), text=text, file=rel))

@@ -575,3 +575,12 @@ def test_expire_with_text_lists_the_rules_it_may_mean(project):
 
 def test_help_shows_how_to_end_a_rule(project):
     assert "nsit expire <<'EOF'" in nsit(project, ["help"])[1]
+
+
+@pytest.mark.parametrize("who", ["someone@example.com", "not stated", "none", "me"])
+def test_expire_keeps_a_name_as_who_never_an_email_or_a_blank(project, who):
+    nsit(project, ["add"], CHECKOUT_RULE)
+    code, out = nsit(project, ["expire"], "rule: r1\nbecause: the switch shipped\nwho: %s\n" % who)
+    assert code == 0, out
+    assert ledger_rules(project)[0]["ended"] == "%s, Test Person: the switch shipped" % ledger.today()
+    assert "@" not in (project / ".claude" / "nsit" / "ledger.json").read_text()
