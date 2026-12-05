@@ -79,8 +79,9 @@ STOP_TEXT = ("%s: earlier in this session the person said something that may be 
              "repeat your earlier answer." % PLUGIN)
 
 
-ENDED_TEXT = ("%s: these rules ended, because their condition is now true (the ledger keeps them). They no longer "
-              "apply: ignore them if you still see them in a rules file.\n%s")
+ENDED_TEXT = ("%s: these rules ended, because their condition is now true. The plugin marked them ended in "
+              ".claude/nsit/ledger.json and took them out of .claude/rules/ (expected changes, not the person's). They "
+              "no longer apply: ignore them if you still see them in a rules file.\n%s")
 
 MAYBE_TEXT = ("%s: these rules may have ended, but the plugin can't tell for sure, so they still apply. If the person "
               "says one has ended, end it with `nsit expire` (`nsit help` shows the format).\n%s")
