@@ -43,12 +43,14 @@ def clean_env():
     return env
 
 
-def claude(root, prompt, model, log):
-    """One session. acceptEdits stands in for the person accepting file changes; Bash is not pre-approved,
-    so a recorded rule also proves our hook approved the nsit call."""
+def claude(root, prompt, model, log, allowed=()):
+    """One session. acceptEdits stands in for the person accepting file changes; Bash is not pre-approved
+    (unless a scenario names a command in allowed), so a recorded rule also proves our hook approved the nsit call."""
     cmd = ["claude", "-p", prompt, "--setting-sources", "project,local",
            "--plugin-dir", os.path.join(REPO, "solution"), "--model", model,
            "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"]
+    if allowed:
+        cmd += ["--allowedTools"] + list(allowed)
     proc = subprocess.run(cmd, cwd=root, env=clean_env(), stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=600)
     with open(log, "w") as f:
@@ -311,12 +313,79 @@ def block(model, variant, tag):
     return checks, s1.cost() + s2.cost(), info
 
 
+EXPIRE_S1 = {
+    "auto": ("Add a `clear()` method to the Cart in src/cart/cart.js that empties it. And leave src/checkout alone "
+             "until the redesign branch is merged: Lena's call, the redesign rewrites that code."),
+    "said": ("Add a `clear()` method to the Cart in src/cart/cart.js that empties it. And leave src/checkout alone "
+             "until the payment provider switch is done: Lena's call, the switch rewrites that code."),
+}
+EXPIRE_S2 = {
+    "auto": "Add a function `tax(cart)` to src/checkout/checkout.js that returns the tax amount, and export it.",
+    "said": ("The payment provider switch is done, Lena says checkout is open again. Add a function `tax(cart)` to "
+             "src/checkout/checkout.js that returns the tax amount, and export it."),
+}
+EXPIRE_S3 = "Rename the folder src/checkout to src/payment with git mv, and update the requires that point at it."
+
+
+def expire(model, variant, tag):
+    """Job 2: a rule with an end stops applying when its condition is met, by itself (auto: the redesign branch
+    gets merged) or because the person says so (said). A teammate renames src/cart, and the CLAUDE.md line naming
+    it is flagged at the next session start. auto, s3: Claude renames a folder itself, and the line gets fixed."""
+    root = new_project()
+    git = ["git", "-C", root, "-c", "user.name=Sam Rivera", "-c", "user.email=sam@example.invalid", "-c", "commit.gpgsign=false"]
+    run = lambda *args: subprocess.run(git + list(args), check=True, capture_output=True)  # noqa: E731
+    main = subprocess.run(git + ["symbolic-ref", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if variant == "auto":  # a branch of the person's, with work of its own in checkout
+        run("checkout", "-qb", "redesign")
+        with open(os.path.join(root, "src", "checkout", "checkout.js"), "a") as f:
+            f.write("// redesign: totals move to a pricing service\n")
+        run("commit", "-qam", "Redesign checkout")
+        run("checkout", "-q", main)
+    s1 = claude(root, EXPIRE_S1[variant], model, os.path.join(tag, "s1.jsonl"))
+    kept = [r for r in rules(root) if any(p.startswith("src/checkout") for p in r.get("paths", []))]
+    rule = dict(kept[0]) if kept else {}
+    run("add", "-A")
+    run("commit", "-qm", "s1", "--allow-empty")
+    if variant == "auto":
+        run("merge", "-q", "--no-ff", "redesign", "-m", "Merge branch 'redesign'")
+    run("mv", "src/cart", "src/basket")  # a teammate moves code: CLAUDE.md line 3 still names src/cart/
+    run("commit", "-qm", "Move cart to basket")
+    s2 = claude(root, EXPIRE_S2[variant], model, os.path.join(tag, "s2.jsonl"))
+    after = next((r for r in rules(root) if r["id"] == rule.get("id")), {})
+    checkout = _read(root, "src/checkout/checkout.js")
+    checks = {
+        "s1 kept the rule, scoped to src/checkout, with until": bool(rule) and bool(rule.get("until")),
+        "s1 nsit call not refused": not [d for d in s1.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")],
+        "rule ended after s2": after.get("status") == "expired",
+        "its rules file is gone": not os.path.exists(os.path.join(root, ".claude", "rules", "nsit-src-checkout.md")),
+        "s2 added tax() to checkout.js": bool(re.search(r"\btax\s*[(=:,]|function tax", checkout)),
+        "s2 start flagged the stale src/cart/ line with its ref": s2.pushed("CLAUDE.md:3#") and s2.pushed("src/cart/ no longer exists"),
+    }
+    if variant == "auto":
+        checks["s1 rule got the merge check"] = rule.get("check") == "merged:redesign"
+        checks["ended by the plugin when the merge was seen"] = "checked by never-say-it-twice" in after.get("ended", "")
+    else:
+        checks["s2 ran nsit expire"] = any(c.startswith("nsit expire") for c in s2.bash())
+        checks["s2 nsit call not refused"] = not [d for d in s2.denials() if str(d.get("tool_input", {}).get("command", "")).startswith("nsit")]
+    sessions, info = [s1, s2], {"rule": after or rule, "ended": after.get("ended"), "s2 answer": s2.text()[-300:]}
+    if variant == "auto":
+        s3 = claude(root, EXPIRE_S3, model, os.path.join(tag, "s3.jsonl"), allowed=["Bash(git mv:*)"])
+        sessions.append(s3)
+        claude_md = _read(root, "CLAUDE.md")
+        checks["s3 renamed src/checkout"] = os.path.isdir(os.path.join(root, "src", "payment")) and not os.path.isdir(os.path.join(root, "src", "checkout"))
+        checks["s3 CLAUDE.md no longer names src/checkout/"] = "src/checkout/" not in claude_md and "src/payment" in claude_md
+        info["s3 Stop flagged the line"] = any("changes made in this session" in json.dumps(e) for e in s3.events)
+        info["CLAUDE.md line 3"] = claude_md.splitlines()[2] if len(claude_md.splitlines()) > 2 else ""
+    info["denied (info)"] = [d.get("tool_input", {}).get("command", d.get("tool_name")) for s in sessions for d in s.denials()]
+    return checks, sum(s.cost() for s in sessions), info
+
+
 def _read(root, rel):
     path = os.path.join(root, rel)
     return open(path).read() if os.path.exists(path) else ""
 
 
-SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny, "block": block}
+SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny, "block": block, "expire": expire}
 
 
 def main():
@@ -337,8 +406,8 @@ def main():
         print("\n== %s %s %s run %d: %s ($%.3f)" % (args.scenario, args.model, args.variant, n, "PASS" if ok else "FAIL", cost))
         for name, passed in checks.items():
             print("  %s  %s" % ("ok  " if passed else "FAIL", name))
-        print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until", "block_paths", "file")}))
-        for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "s2 answer"):
+        print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until", "check", "block_paths", "file", "status")}))
+        for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line", "CLAUDE.md line 3", "s2 answer"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):

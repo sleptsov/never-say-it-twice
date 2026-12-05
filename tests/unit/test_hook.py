@@ -223,7 +223,7 @@ def test_without_project_dir_the_hook_finds_the_root_from_a_subfolder(project):
                          input=json.dumps(data), capture_output=True, text=True, env=env)
     assert "nsit add" in out.stdout
     sessions = json.loads((project / ".claude" / "nsit" / "state.json").read_text())["sessions"]
-    assert list(sessions.values())[0]["cue_at"] > 0
+    assert any(v.get("cue_at", 0) > 0 for v in sessions.values())
     assert not (sub / ".claude").exists()
 
 
@@ -415,3 +415,142 @@ def test_a_correction_with_no_enforce_arms_the_stop_check(project):
                                     prompt="You edited the lockfile again.", **sid), project)
     out = run("Stop", payload("write-path-and-stop/Stop-1.json", project, **sid), project)
     assert out["decision"] == "block" and "nsit enforce" in out["reason"]
+
+
+# --- step 4: rules that end, and lines gone stale ----------------------------------------
+
+def git(project, *args):
+    subprocess.run(["git", "-C", str(project), "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+                    "-c", "commit.gpgsign=false"] + list(args), check=True, capture_output=True)
+
+
+def start(project, sid="t1"):
+    out = run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project, session_id=sid), project)
+    return out["hookSpecificOutput"]["additionalContext"]
+
+
+def prompt(project, text, sid="t1"):
+    out = run("UserPromptSubmit", payload("rules-and-deny/UserPromptSubmit-1.json", project, prompt=text, session_id=sid), project)
+    return out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+
+def stop(project, sid="t1"):
+    return run("Stop", payload("write-path-and-stop/Stop-1.json", project, session_id=sid), project)
+
+
+def ledger_with(project, **rule):
+    (project / ".claude" / "nsit").mkdir(parents=True, exist_ok=True)
+    rule = dict({"id": "r1", "text": "Leave src/checkout alone", "who": "Lena", "why": "the redesign rewrites it",
+                 "paths": ["src/checkout/**"], "status": "active"}, **rule)
+    (project / ".claude" / "nsit" / "ledger.json").write_text(json.dumps({"version": 1, "rules": [rule]}))
+    return rule
+
+
+def status(project):
+    return json.loads((project / ".claude" / "nsit" / "ledger.json").read_text())["rules"][0]
+
+
+def test_session_start_ends_a_rule_whose_condition_is_met(project):
+    start(project)
+    out = nsit(project, "text: Leave src/checkout alone\nwhy: x\npaths: src/checkout\nuntil: the docs move (path-exists:docs/v2)\n")
+    assert "ends by itself when path-exists:docs/v2 is true" in out, out
+    assert (project / ".claude" / "rules" / "nsit-src-checkout.md").exists() and status(project)["status"] == "active"
+    (project / "docs" / "v2").mkdir(parents=True)
+    text = start(project, "t2")
+    assert "these rules ended" in text and "- Leave src/checkout alone [r1]: docs/v2 exists" in text
+    rule = status(project)
+    assert rule["status"] == "expired" and rule["ended"].endswith("checked by never-say-it-twice: docs/v2 exists")
+    assert not (project / ".claude" / "rules" / "nsit-src-checkout.md").exists()
+
+
+def test_session_start_says_a_merge_may_have_happened_and_keeps_the_rule(project):
+    git(project, "init", "-q")
+    git(project, "symbolic-ref", "HEAD", "refs/heads/main")
+    git(project, "commit", "-q", "--allow-empty", "-m", "init")
+    ledger_with(project, until="the redesign branch is merged", check="merged:redesign")   # the branch is gone
+    text = start(project)
+    assert "may have ended" in text and "the branch redesign is gone" in text and "nsit expire" in text
+    assert status(project)["status"] == "active"
+
+
+def test_a_prompt_ends_a_met_rule_between_turns_but_a_tool_call_never_does(project):
+    ledger_with(project, until="docs/v2 exists", check="path-exists:docs/v2", paths=[], block_paths=["src/checkout/**"])
+    start(project)
+    (project / "docs" / "v2").mkdir(parents=True)      # met in the middle of a turn
+    assert denied(tool(project, "Edit", sid="t1", file_path=str(project / "src/checkout/a.js")))
+    assert status(project)["status"] == "active"
+    assert "these rules ended" in prompt(project, "Carry on with checkout.")
+    assert status(project)["status"] == "expired"
+    assert tool(project, "Edit", sid="t1", file_path=str(project / "src/checkout/a.js")) is None
+
+
+def test_a_prompt_saying_the_condition_is_met_brings_the_way_to_end_the_rule(project):
+    ledger_with(project, until="the payment provider switch is done")
+    (project / "CLAUDE.md").write_text("# app\n\n- Don't upgrade React until the design system supports React 19.\n")
+    start(project)
+    text = prompt(project, "The payment provider switch is done, so let's tidy checkout.")
+    assert "condition of a kept rule is met" in text and "[r1]" in text and "nsit expire <<'EOF'" in text
+    assert "React" not in text
+    text = prompt(project, "Good news: the design system supports React 19 now, it shipped.")
+    assert "CLAUDE.md:3#" in text and "Don't upgrade React" in text
+    assert "condition" not in prompt(project, "What is left on the payment provider switch?")   # nothing ended
+
+
+def test_nsit_expire_needs_no_permission_prompt():
+    assert hook.nsit_calls("nsit expire <<'EOF'\nrule: r1\nbecause: done\nEOF") == ["expire"]
+
+
+STALE_MD = "# app\n\n- The cart lives in `src/cart/`, totals in `src/checkout/`.\n- Rebuild prices with `npm run gen`.\n"
+
+
+def repo_with_claude_md(project):
+    git(project, "init", "-q")
+    (project / "CLAUDE.md").write_text(STALE_MD)
+    (project / "package.json").write_text('{"scripts": {"gen": "node gen.js"}}')
+    for part in ("cart", "checkout"):
+        (project / "src" / part).mkdir(parents=True)
+        (project / "src" / part / "index.js").write_text("x\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "init")
+
+
+def test_session_start_flags_a_line_naming_a_moved_folder(project):
+    repo_with_claude_md(project)
+    assert "is gone" not in start(project)
+    git(project, "mv", "src/cart", "src/basket")
+    text = start(project, "t2")
+    assert re.search(r"CLAUDE\.md:3#[0-9a-f]{6}  The cart lives in `src/cart/`.*\(src/cart/ no longer exists\)", text), text
+    assert "propose the fix" in text and "checkout" not in text.split("no longer exists")[1][:5]
+    assert "cart lives" not in (project / ".claude" / "nsit" / "state.json").read_text()   # hashes only
+
+
+def test_session_start_flags_a_kept_rule_whose_scope_is_gone_and_a_missing_script(project):
+    repo_with_claude_md(project)
+    ledger_with(project)
+    git(project, "mv", "src/checkout", "src/payment")
+    (project / "package.json").write_text('{"scripts": {"build": "x"}}')
+    text = start(project)
+    assert "r1  - Leave src/checkout alone" in text and "src/checkout/ no longer exists" in text
+    assert "script gen is not in package.json" in text
+
+
+def test_stop_flags_only_lines_that_went_stale_in_this_session_once(project):
+    repo_with_claude_md(project)
+    git(project, "mv", "src/cart", "src/basket")          # already stale when the session starts
+    start(project)
+    assert stop(project) is None
+    git(project, "mv", "src/checkout", "src/payment")     # Claude renames a folder in the session
+    out = stop(project)
+    assert out["decision"] == "block" and "changes made in this session" in out["reason"]
+    assert "src/checkout/ no longer exists" in out["reason"] and "src/cart/ no longer exists" in out["reason"]  # same line
+    assert stop(project) is None
+
+
+def test_stop_asks_once_for_a_stale_line_and_a_cue_together(project):
+    repo_with_claude_md(project)
+    start(project)
+    prompt(project, "From now on we use pnpm. Also rename src/cart to src/basket.")
+    git(project, "mv", "src/cart", "src/basket")
+    out = stop(project)
+    assert "src/cart/ no longer exists" in out["reason"] and "nothing was recorded" in out["reason"]
+    assert stop(project) is None

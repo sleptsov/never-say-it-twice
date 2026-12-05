@@ -13,7 +13,7 @@ who: <the person who decided it; leave this line out if it was the person you ar
 why: <the reason they gave, or: not stated>
 paths: <only if it is about part of the code: globs such as src/checkout/**; otherwise leave this line out>
 commands: <only if it matters only when certain commands run, such as: git push (it is then shown just before them and nowhere else); otherwise leave this line out>
-until: <only if it has an end: when it stops applying; otherwise leave this line out>
+until: <only if it has an end: when it stops applying, in words (a branch merge or a YYYY-MM-DD date in them is checked by itself, and so are tag:<tag>, path-exists:<path>, path-missing:<path>); otherwise leave this line out>
 replaces: <only if it updates an older rule or instruction line: its id (r2), or the ref nsit add lists for a line>
 EOF"""
 
@@ -23,6 +23,12 @@ commands: <commands that break it, such as: npm test; from now on they are denie
 paths: <files it forbids changing, such as: src/generated/**; from now on edits there are denied>
 who: <the person who objected; leave this line out if it was the person you are talking to>
 why: <what they said about it, or: not stated>
+EOF"""
+
+EXPIRE_FORMAT = """nsit expire <<'EOF'
+rule: <the rule that no longer applies: its id (r2), or the ref nsit lists for an instruction line>
+because: <why it no longer applies, as the person said it>
+who: <the person who said so; leave this line out if it was the person you are talking to>
 EOF"""
 
 HELP = """nsit keeps this project's rules between sessions (plugin: never-say-it-twice).
@@ -35,15 +41,21 @@ To change a rule, record the new version with replaces: <its id>.
 When the person says a rule was broken again, block what breaks it (commands, paths, or both):
 %s
 
+When the person says a rule no longer applies (its condition is met, or they drop it), end it; the ledger keeps it,
+with why it ended:
+%s
+
 Other commands:
   nsit list    show the rules kept for this project, and what each one blocks
   nsit help    show this text
 
 Rules are kept in .claude/nsit/ledger.json and written to .claude/rules/nsit*.md.
-""" % (FORMAT, ENFORCE_FORMAT)
+""" % (FORMAT, ENFORCE_FORMAT, EXPIRE_FORMAT)
 
 ADD_KEYS = ("text", "who", "why", "paths", "commands", "until", "replaces", "new")
 ENFORCE_KEYS = ("rule", "commands", "paths", "who", "why", "new")
+EXPIRE_KEYS = ("rule", "because", "who")
+REF = r"r\d+|.+:\d+(?:#[0-9a-f]{6})?"
 NOT_A_NAME = {"me", "i", "user", "the user", "you", "myself", "the person", "unknown"}
 # What Claude writes when a field doesn't apply; stored as empty.
 BLANK = {"", "not stated", "none", "n/a", "na", "-", "no", "nothing", "not given", "everywhere", "all", "global",
@@ -118,6 +130,41 @@ def similar(root, data, text):
     found += [(line_ref(rel, n, line), rel, line) for rel, n, line in checks.instruction_lines(root, ledger.MARKER)
               if checks.overlaps(text, line)]
     return found
+
+
+def show(out, found):
+    """The list similar() found, one ref per line."""
+    width = max(len(ref) for ref, _, _ in found)
+    for ref, where, line in found:
+        out.write("  %s  %s: %s\n" % (ref.ljust(width), where, line))
+
+
+def stale(root, data):
+    """(ref, where, line, problems) for instruction lines and kept rules that name a path, script or make target
+    that is gone. A kept rule's scope counts as named."""
+    facts, found = checks.project_facts(root), []
+    for rel, n, line in checks.instruction_lines(root, ledger.MARKER):
+        gone = checks.problems(root, os.path.dirname(rel), checks.anchors(line), facts)
+        if gone:
+            found.append((line_ref(rel, n, line), rel, line, gone))
+    for r in data["rules"]:
+        if r["status"] == "active" and not r["file"]:
+            named = checks.anchors(r["text"]) + [("path", p) for p in map(checks.path_part, r["paths"]) if p]
+            gone = checks.problems(root, "", named, facts)
+            if gone:
+                found.append((r["id"], ledger.file_for(data, r) or ledger.LEDGER, ledger.rule_line(r), gone))
+    return found
+
+
+def removed_lines(root, data, ids, remove):
+    """The instruction lines resolve() picked, as (file, number, text). The ledger copy of each joins ids:
+    a rule kept for a line goes with it."""
+    lines = [(rel, n, t) for rel, n, t in checks.instruction_lines(root, ledger.MARKER) if n in remove.get(rel, [])]
+    for rel, n, t in lines:
+        mirror = mirror_of(data, rel, t)
+        if mirror and mirror["id"] not in ids:
+            ids.append(mirror["id"])
+    return lines
 
 
 def resolve(root, data, refs, key="replaces"):
@@ -205,10 +252,8 @@ def cmd_add(root, raw, out):
     if not refs and fields["new"].lower() not in ("yes", "y", "true"):
         found = similar(root, data, text)
         if found:
-            width = max(len(ref) for ref, _, _ in found)
             out.write("Not recorded yet. These may already say the same thing, or contradict it:\n")
-            for ref, where, line in found:
-                out.write("  %s  %s: %s\n" % (ref.ljust(width), where, line))
+            show(out, found)
             out.write("Run nsit add again with the same lines plus one of:\n"
                       "  replaces: <ref from the list>   only for lines the new rule makes outdated: they are removed;"
                       " several: a, b\n"
@@ -220,10 +265,7 @@ def cmd_add(root, raw, out):
     ids, remove, errors = resolve(root, data, refs)
     if errors:
         return refuse(out, errors)
-    for rel, n, line in checks.instruction_lines(root, ledger.MARKER):  # a rule kept for a removed line goes with it
-        mirror = mirror_of(data, rel, line) if n in remove.get(rel, []) else None
-        if mirror and mirror["id"] not in ids:
-            ids.append(mirror["id"])
+    removed_lines(root, data, ids, remove)
     held = blocked_this_turn(root, data, ids)
     if held:
         return refuse(out, ["%s denied a call in this turn, so it can't be replaced now. Tell the person what was "
@@ -232,8 +274,16 @@ def cmd_add(root, raw, out):
     if commands and not paths and applies_everywhere(root, data, ids, remove):
         notes.append("commands: left out: it replaces something that applies everywhere, so it loads in every session too.")
         commands = []
+    check = checks.infer_check(root, fields["until"]) if fields["until"] else ""
+    if check:
+        met, why = checks.condition(root, check)
+        if met is not False:  # can't be checked here, or already true: it would end at once
+            notes.append("until: kept as words, not checked by itself: %s %s (%s). The person ends it, with nsit expire."
+                         % (check, "can't be checked here" if met is None else "is already true" if met is True
+                            else "may already be true", why))
+            check = ""
     rule = ledger.new_rule(id=ledger.new_id(data), text=text, who=who, when=ledger.today(), why=fields["why"],
-                           paths=paths, commands=commands, until=fields["until"])
+                           paths=paths, commands=commands, until=fields["until"], check=check)
     if is_global(rule):
         kept = [r for r in data["rules"] if r["status"] == "active" and is_global(r) and r["id"] not in ids]
         if len(kept) >= GLOBAL_CAP:
@@ -262,6 +312,10 @@ def cmd_add(root, raw, out):
         out.write("It is shown before a command matching %s runs.\n" % ", ".join(commands))
     else:
         out.write("It loads at the start of every session.\n")
+    if check:
+        out.write("It ends by itself when %s is true (checked at session start and when the person writes).\n" % check)
+    elif rule["until"]:
+        out.write("When the person says it no longer applies, end it with nsit expire (nsit help shows the format).\n")
     for r in data["rules"]:
         if r["id"] in ids:
             out.write("Replaced %s.\n" % r["id"])
@@ -302,7 +356,7 @@ def cmd_enforce(root, raw, out):
     secret = any(redact.redact(v, env) != v for v in fields.values())
     data, ref, rule = ledger.load(root), re.sub(r"^\./", "", fields["rule"]), None
     lines = checks.instruction_lines(root, ledger.MARKER)
-    if re.fullmatch(r"r\d+|.+:\d+(#[0-9a-f]{6})?", ref):
+    if re.fullmatch(REF, ref):
         ids, where, errors = resolve(root, data, [ref], key="rule")
         if errors:
             return refuse(out, errors, ENFORCE_FORMAT)
@@ -315,10 +369,8 @@ def cmd_enforce(root, raw, out):
         if not rule and not target and fields["new"].lower() not in ("yes", "y", "true"):
             found = similar(root, data, ref)
             if found:
-                width = max(len(r) for r, _, _ in found)
                 out.write("Not enforced yet. Which rule was broken?\n")
-                for r, w, line in found:
-                    out.write("  %s  %s: %s\n" % (r.ljust(width), w, line))
+                show(out, found)
                 out.write("Run nsit enforce again with the same lines, and rule: <ref from the list>, "
                           "or new: yes if it is none of these (it is then recorded as a new rule)\n")
                 return 1
@@ -352,6 +404,71 @@ def cmd_enforce(root, raw, out):
     return 0
 
 
+def cmd_expire(root, raw, out):
+    """End a rule the person says no longer applies. The ledger keeps it, with when, who and why it ended.
+    A line in an instruction file is removed. A rule kept only to block a CLAUDE.md line loses its block, and
+    the line stays."""
+    fields, errors = parse_fields(raw, EXPIRE_KEYS)
+    if not fields.get("rule"):
+        errors.append("rule: is required")
+    if not fields.get("because"):
+        errors.append("because: is required: why it no longer applies, as the person said it")
+    if errors:
+        return refuse(out, errors, EXPIRE_FORMAT)
+    data = ledger.load(root)
+    refs = [re.sub(r"^\./", "", r) for r in re.split(r"[,\s]+", fields["rule"]) if r]
+    if not all(re.fullmatch(REF, r) for r in refs):
+        found = similar(root, data, fields["rule"])
+        out.write("Nothing ended: rule: takes an id (r2) or a ref, not text.%s\n" % (" Which of these?" if found else ""))
+        if found:
+            show(out, found)
+        out.write("Run nsit expire again with rule: <ref>. nsit list shows the ids.\n")
+        return 1
+    ids, remove, errors = resolve(root, data, refs, key="rule")
+    if errors:
+        return refuse(out, errors, EXPIRE_FORMAT)
+    lines = removed_lines(root, data, ids, remove)
+    held = blocked_this_turn(root, data, ids)
+    if held:
+        return refuse(out, ["%s denied a call in this turn, so it can't end now. Tell the person what was blocked "
+                            "and why; only they can end the rule." % ", ".join(held)], EXPIRE_FORMAT)
+
+    env = redact.env_values(root)
+    secret = any(redact.redact(v, env) != v for v in fields.values())
+    ended = "%s, %s: %s" % (ledger.today(), person(root, fields.get("who", "").strip()), fields["because"])
+    for rel, n, text in lines:
+        if not mirror_of(data, rel, text):  # keep a record that the line was ended, and why
+            data["rules"].append(ledger.new_rule(id=ledger.new_id(data), text=text, file=rel))
+            ids.append(data["rules"][-1]["id"])
+    rules = [r for r in data["rules"] if r["id"] in ids]
+    for r in rules:
+        r.update(status="expired", ended=ended)
+    for rel, numbers in sorted(remove.items()):
+        redact.remove_lines(os.path.join(root, rel), numbers)
+    ledger.save(root, data)
+    state = ledger.load_state(root)
+    state["last_add"] = time.time()
+    ledger.save_state(root, state)
+
+    for r in rules:
+        out.write("Ended %s: %s\n" % (r["id"], ledger.rule_line(r)))
+        if ledger.blocked(r):
+            out.write("Its block (%s) ended with it.\n" % ledger.blocked(r))
+        ref = [line_ref(rel, n, t) for rel, n, t in checks.instruction_lines(root, ledger.MARKER)
+               if rel == r["file"] and ledger.same_text(t, r["text"])]
+        if ref:  # a CLAUDE.md line whose block ended: the line itself was not asked about
+            out.write("The line stays in %s as it is. If the line itself no longer applies, end it with rule: %s\n"
+                      % (r["file"], ref[0]))
+    for rel, n, text in lines:
+        out.write("Removed %s:%d: %s\n" % (rel, n, text))
+    if any(not r["file"] for r in rules):
+        out.write("It no longer loads in later sessions.\n")
+    out.write("The ledger keeps it, with why it ended.\n")
+    if secret:
+        out.write("A secret was removed from it before saving.\n")
+    return 0
+
+
 def cmd_list(root, out):
     rules = [r for r in ledger.load(root)["rules"] if r["status"] == "active"]
     if not rules:
@@ -379,6 +496,8 @@ def main(argv, stdin=None, out=None, cwd=None):
             return cmd_add(root, raw, out)
         if command == "enforce":
             return cmd_enforce(root, "" if stdin.isatty() else stdin.read(), out)
+        if command == "expire":
+            return cmd_expire(root, "" if stdin.isatty() else stdin.read(), out)
         if command == "list":
             return cmd_list(root, out)
     except ValueError as e:

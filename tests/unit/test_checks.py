@@ -79,3 +79,166 @@ def test_instruction_lines_skip_headings_code_comments_frontmatter_and_our_files
     assert lines == [("CLAUDE.md", 3, "A tiny shop."), ("CLAUDE.md", 5, "Use npm."),
                      (os.path.join(".claude", "rules", "style.md"), 5, "Tabs, not spaces."),
                      (os.path.join("packages", "api", "CLAUDE.md"), 1, "Use fastify.")]
+
+
+# --- until: conditions, on real temporary git repositories -----------------------
+
+import datetime  # noqa: E402
+import subprocess  # noqa: E402
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A repo on main with one commit, and a branch redesign with a commit of its own."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    g(root, "init", "-q")
+    g(root, "symbolic-ref", "HEAD", "refs/heads/main")
+    commit(root, "a.txt", "one")
+    g(root, "checkout", "-q", "-b", "redesign")
+    commit(root, "b.txt", "redesign work")
+    g(root, "checkout", "-q", "main")
+    return root
+
+
+def g(root, *args):
+    return subprocess.run(["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+                           "-c", "commit.gpgsign=false"] + list(args), check=True, capture_output=True, text=True).stdout
+
+
+def commit(root, name, text, message=None):
+    (root / name).write_text(text + "\n")
+    g(root, "add", name)
+    g(root, "commit", "-qm", message or "add " + name)
+
+
+def state(root, check):
+    return checks.condition(str(root), check)[0]
+
+
+def test_merged_not_yet(repo):
+    assert state(repo, "merged:redesign") is False
+
+
+def test_merged_plain_merge(repo):
+    commit(repo, "c.txt", "main moves on")
+    g(repo, "merge", "-q", "--no-ff", "redesign", "-m", "Merge branch 'redesign'")
+    assert state(repo, "merged:redesign") is True
+
+
+def test_merged_fast_forward(repo):
+    g(repo, "merge", "-q", "--ff-only", "redesign")
+    assert state(repo, "merged:redesign") is True
+
+
+def test_merged_then_branch_deleted_is_read_from_the_merge_commit(repo):
+    g(repo, "merge", "-q", "--no-ff", "redesign", "-m", "Merge branch 'redesign'")
+    g(repo, "branch", "-q", "-D", "redesign")
+    assert state(repo, "merged:redesign") is True
+
+
+def test_merged_pull_request_then_branch_deleted(repo):
+    g(repo, "merge", "-q", "--no-ff", "redesign", "-m", "Merge pull request #12 from acme/redesign")
+    g(repo, "branch", "-q", "-D", "redesign")
+    assert state(repo, "merged:redesign") is True
+
+
+def test_squash_merge_is_maybe_while_the_branch_is_there(repo):
+    g(repo, "merge", "-q", "--squash", "redesign")
+    g(repo, "commit", "-qm", "Redesign (#12)")
+    assert checks.condition(str(repo), "merged:redesign") == ("maybe", "redesign's changes are all in main, but it was not merged (a squash merge?)")
+
+
+def test_squash_merge_then_branch_deleted_is_maybe(repo):
+    g(repo, "merge", "-q", "--squash", "redesign")
+    g(repo, "commit", "-qm", "Redesign (#12)")
+    g(repo, "branch", "-q", "-D", "redesign")
+    assert state(repo, "merged:redesign") == "maybe"
+
+
+def test_fast_forward_then_branch_deleted_is_maybe(repo):
+    g(repo, "merge", "-q", "--ff-only", "redesign")
+    g(repo, "branch", "-q", "-D", "redesign")
+    assert state(repo, "merged:redesign") == "maybe"
+
+
+def test_merged_is_not_fooled_by_the_branch_being_checked_out(repo):
+    g(repo, "checkout", "-q", "redesign")
+    assert state(repo, "merged:redesign") is False
+
+
+def test_merged_into_origin_main_counts(repo):
+    """Merged on the server and fetched, not pulled yet."""
+    g(repo, "update-ref", "refs/remotes/origin/main", "redesign")
+    g(repo, "update-ref", "refs/remotes/origin/redesign", "redesign")
+    assert state(repo, "merged:redesign") is True
+
+
+def test_merged_without_main_or_master_cannot_be_checked(repo):
+    g(repo, "branch", "-q", "-m", "main", "trunk")
+    assert state(repo, "merged:redesign") is None
+
+
+def test_conditions_outside_git(tmp_path):
+    (tmp_path / "docs").mkdir()
+    assert state(tmp_path, "merged:redesign") is None and state(tmp_path, "tag:v2") is None
+    assert state(tmp_path, "path-exists:docs") is True and state(tmp_path, "path-missing:docs") is False
+    assert state(tmp_path, "path-exists:src/new") is False and state(tmp_path, "path-missing:src/new") is True
+
+
+def test_tag_and_date(repo):
+    assert state(repo, "tag:v2.0") is False
+    g(repo, "tag", "v2.0")
+    assert state(repo, "tag:v2.0") is True
+    today = datetime.date.today()
+    assert state(repo, "date:%s" % today) is True
+    assert state(repo, "date:%s" % (today + datetime.timedelta(days=1))) is False
+    assert state(repo, "date:someday") is None
+
+
+@pytest.mark.parametrize("until,check", [
+    ("merged:redesign", "merged:redesign"),
+    ("the v2 release (tag:v2.0)", "tag:v2.0"),
+    ("the redesign branch is merged", "merged:redesign"),
+    ("redesign merges into main", "merged:redesign"),
+    ("2026-12-20, the end of the freeze", "date:2026-12-20"),
+    ("the payment provider switch is done", ""),
+    ("the checkout branch is merged", ""),  # no such branch: kept as words
+])
+def test_infer_check(repo, until, check):
+    assert checks.infer_check(str(repo), until) == check
+
+
+# --- stale lines --------------------------------------------------------------------
+
+@pytest.mark.parametrize("line,named", [
+    ("A tiny shop: `src/cart/` holds the cart.", [("path", "src/cart/")]),
+    ("Rebuild with `npm run gen`, test with `pnpm test:unit` or `npm test`.",
+     [("script", "gen"), ("script", "test:unit"), ("script", "test")]),
+    ("Install with `npm install` or `pnpm install`.", []),
+    ("Use `node:test` and `react-dom/client`, never `console.log`.", [("path", "react-dom/client")]),
+    ("Specs live in `src/**/*.spec.js`; config in `jest.config.js`.", [("path", "src/"), ("path", "jest.config.js")]),
+    ("Never commit `.env`; build with `make build`; `git log --oneline` for history.", [("make", "build")]),
+    ("See `~/.config/app` and `$HOME/x` and `/etc/hosts`.", []),
+])
+def test_anchors(line, named):
+    assert checks.anchors(line) == named
+
+
+def test_problems_only_for_what_git_knew(repo):
+    (repo / "src" / "cart").mkdir(parents=True)
+    commit(repo, "src/cart/cart.js", "cart")
+    (repo / "package.json").write_text('{"scripts": {"gen": "node gen.js"}}')
+    (repo / "Makefile").write_text("build:\n\techo\n")
+    line = "Cart in `src/cart/`, `npm run gen`, `npm run lint`, `make build`, `make deploy`, `dist/`, `react-dom/client`."
+    facts = checks.project_facts(str(repo))
+    assert checks.problems(str(repo), "", checks.anchors(line), facts) == [
+        "script lint is not in package.json", "make target deploy is not in the Makefile"]
+    g(repo, "mv", "src/cart", "src/basket")
+    assert checks.problems(str(repo), "", checks.anchors(line), facts)[0] == "src/cart/ no longer exists"
+
+
+def test_paths_are_not_checked_without_git(tmp_path):
+    facts = checks.project_facts(str(tmp_path))
+    assert checks.problems(str(tmp_path), "", [("path", "src/cart/")], facts) == []

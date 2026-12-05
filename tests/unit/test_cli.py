@@ -466,3 +466,112 @@ def test_an_email_is_never_kept_as_who(project, command, fields):
     code, out = nsit(project, [command], fields + "who: someone@example.com\n")
     assert code == 0, out
     assert ledger_rules(project)[0]["who"] == "Test Person" and "@" not in (project / ".claude" / "nsit" / "ledger.json").read_text()
+
+
+# --- step 4: until, and nsit expire ---------------------------------------------------
+
+def git(project, *args):
+    subprocess.run(["git", "-C", str(project), "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+                   + list(args), check=True, capture_output=True)
+
+
+def with_branch(project, own_commit=True):
+    """main with one commit, and a branch redesign (with a commit of its own, unless own_commit is False)."""
+    git(project, "symbolic-ref", "HEAD", "refs/heads/main")
+    (project / "a.txt").write_text("a\n")
+    git(project, "add", "a.txt")
+    git(project, "commit", "-qm", "init")
+    git(project, "branch", "redesign")
+    if own_commit:
+        git(project, "checkout", "-q", "redesign")
+        (project / "b.txt").write_text("b\n")
+        git(project, "add", "b.txt")
+        git(project, "commit", "-qm", "redesign work")
+        git(project, "checkout", "-q", "main")
+
+
+CHECKOUT_RULE = "text: Leave src/checkout alone\nwho: Lena\nwhy: the redesign rewrites it\npaths: src/checkout\n"
+
+
+def test_until_naming_a_branch_gets_a_merge_check(project):
+    with_branch(project)
+    code, out = nsit(project, ["add"], CHECKOUT_RULE + "until: the redesign branch is merged\n")
+    assert code == 0 and "ends by itself when merged:redesign is true" in out, out
+    [rule] = ledger_rules(project)
+    assert (rule["until"], rule["check"]) == ("the redesign branch is merged", "merged:redesign")
+    assert "until the redesign branch is merged" in (project / ".claude" / "rules" / "nsit-src-checkout.md").read_text()
+
+
+@pytest.mark.parametrize("until,note", [
+    ("the redesign branch is merged", "merged:redesign is already true"),  # no commits of its own: in main already
+    ("tag:v2", "tag:v2 can't be checked here"),
+    ("the payment switch is done", "end it with nsit expire"),
+])
+def test_until_that_cannot_end_by_itself_is_kept_as_words(project, until, note):
+    with_branch(project, own_commit=False)
+    if until.startswith("tag"):
+        (project / ".git").rename(project / "git-moved")  # not a repository any more
+    code, out = nsit(project, ["add"], CHECKOUT_RULE + "until: %s\n" % until)
+    assert code == 0 and note in out, out
+    assert ledger_rules(project)[0]["check"] == "" and ledger_rules(project)[0]["until"] == until
+
+
+def test_expire_a_kept_rule(project):
+    nsit(project, ["add"], CHECKOUT_RULE + "until: the payment switch is done\n")
+    code, out = nsit(project, ["expire"], "rule: r1\nbecause: the payment switch shipped today\nwho: Lena\n")
+    assert code == 0 and "Ended r1" in out and "no longer loads" in out, out
+    [rule] = ledger_rules(project)
+    assert rule["status"] == "expired" and rule["ended"] == "%s, Lena: the payment switch shipped today" % ledger.today()
+    assert not (project / ".claude" / "rules" / "nsit-src-checkout.md").exists()
+    code, out = nsit(project, ["expire"], "rule: r1\nbecause: again\n")
+    assert code == 1 and "not an active rule" in out
+
+
+def test_expire_by_id_of_a_written_line_ends_only_its_block(project):
+    ref = with_claude_md(project)
+    nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    code, out = nsit(project, ["expire"], "rule: r1\nbecause: the generator is gone, prices are edited by hand now\n")
+    assert code == 0 and "block (editing src/generated/**) ended" in out, out
+    assert "The line stays in CLAUDE.md" in out and "rule: %s" % ref in out
+    assert GEN in (project / "CLAUDE.md").read_text() and ledger_rules(project)[0]["status"] == "expired"
+
+
+def test_expire_a_written_line_removes_it_and_keeps_a_record(project):
+    ref = with_claude_md(project)
+    nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    code, out = nsit(project, ["expire"], "rule: %s\nbecause: the generator is gone\n" % ref)
+    assert code == 0 and "Removed CLAUDE.md:4" in out and "block (editing src/generated/**) ended" in out, out
+    assert GEN not in (project / "CLAUDE.md").read_text() and "npm install" in (project / "CLAUDE.md").read_text()
+    assert [(r["id"], r["status"]) for r in ledger_rules(project)] == [("r1", "expired")]   # the copy, not a second one
+
+
+def test_expire_a_written_line_with_no_copy_records_it(project):
+    ref = with_claude_md(project)
+    code, out = nsit(project, ["expire"], "rule: %s\nbecause: the generator is gone\n" % ref)
+    assert code == 0, out
+    [rule] = ledger_rules(project)
+    assert (rule["file"], rule["status"], rule["text"]) == ("CLAUDE.md", "expired", GEN)
+    assert rule["ended"].endswith("Test Person: the generator is gone")
+
+
+def test_expire_is_refused_in_the_turn_the_rule_denied_a_call(project):
+    ref = with_claude_md(project)
+    nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    state = ledger.load_state(str(project))
+    state.update(last_prompt=1, blocked={"r1": 2})
+    ledger.save_state(str(project), state)
+    for target in ("r1", ref):
+        code, out = nsit(project, ["expire"], "rule: %s\nbecause: x\n" % target)
+        assert code == 1 and "r1 denied a call in this turn" in out, out
+    assert GEN in (project / "CLAUDE.md").read_text() and ledger_rules(project)[0]["status"] == "active"
+
+
+def test_expire_with_text_lists_the_rules_it_may_mean(project):
+    nsit(project, ["add"], CHECKOUT_RULE)
+    code, out = nsit(project, ["expire"], "rule: leave checkout alone\nbecause: x\n")
+    assert code == 1 and "Nothing ended" in out and "r1" in out
+    assert ledger_rules(project)[0]["status"] == "active"
+
+
+def test_help_shows_how_to_end_a_rule(project):
+    assert "nsit expire <<'EOF'" in nsit(project, ["help"])[1]

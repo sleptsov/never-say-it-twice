@@ -40,7 +40,11 @@ CORRECTION = re.compile(
     r"|(?:don'?t|do not|never) do (?:that|this|it) again)\b",
     re.I)
 
-SUBCOMMANDS = ("add", "enforce", "list", "help")
+# The person saying something has ended. With words shared with a rule's until, it brings the way to end it.
+DONE = re.compile(r"\b(?:merged|landed|shipped|released|done|finished|completed?|is over|no longer|not needed"
+                  r"|lifted|went live|is live|ended)\b", re.I)
+
+SUBCOMMANDS = ("add", "enforce", "expire", "list", "help")
 _FIRST = re.compile(r"^nsit(?: +(%s))?(?: +[A-Za-z0-9_.:/@=-]+)*(?: *<< *(['\"])([A-Za-z_][A-Za-z0-9_]*)\2)? *$"
                     % "|".join(SUBCOMMANDS))
 
@@ -52,10 +56,11 @@ When the person says something that should still hold in a later session, record
 
 Run `nsit` as a command of its own (several `nsit` calls in a row are fine, but no pipes or other programs in the same call): then it needs no permission prompt. If a call is refused, run it again on its own.
 
-Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all.""" % (PLUGIN, cli.FORMAT)
+Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all. When the person says one no longer applies (its condition is met, or they drop it), end it with `nsit expire` (`nsit help` shows the format).""" % (PLUGIN, cli.FORMAT)
 
 CUE_TEXT = ("%s: this message may hold a decision or rule worth keeping (it says \"%s\"). If it should last beyond "
             "this task, record it with `nsit add` (text, who, why, and paths, commands, until or replaces if they apply), then continue. "
+            "If it says a kept rule no longer applies, end that rule with `nsit expire` instead. "
             "If it is only for this task, ignore this note.")
 
 CORRECTION_TEXT = ("%s: the person says a rule was broken again (\"%s\"). Recording the rule a second time won't stop "
@@ -68,9 +73,28 @@ BLOCK_TEXT = ("%s denied this call: it breaks a rule the person has already corr
               "block or change the rule. Tell the person in one line what was denied and why.")
 
 STOP_TEXT = ("%s: earlier in this session the person said something that may be a lasting rule or decision, and "
-             "nothing was recorded. If it should still hold in a later session, record it now with `nsit add`, or "
-             "with `nsit enforce` if they said a rule was broken again (`nsit help` shows the format). If not, record nothing. Either way, end with one short line and do not "
+             "nothing was recorded. If it should still hold in a later session, record it now with `nsit add`, "
+             "with `nsit enforce` if they said a rule was broken again, or end a rule with `nsit expire` if they "
+             "said it no longer applies (`nsit help` shows the format). If not, record nothing. Either way, end with one short line and do not "
              "repeat your earlier answer." % PLUGIN)
+
+
+ENDED_TEXT = ("%s: these rules ended, because their condition is now true (the ledger keeps them). They no longer "
+              "apply: ignore them if you still see them in a rules file.\n%s")
+
+MAYBE_TEXT = ("%s: these rules may have ended, but the plugin can't tell for sure, so they still apply. If the person "
+              "says one has ended, end it with `nsit expire` (`nsit help` shows the format).\n%s")
+
+EXPIRE_TEXT = ("%s: this message may say that the condition of a kept rule is met:\n%s\nIf the person says it no "
+               "longer applies, end it (the ledger keeps it, with why):\n%s\nIf not, ignore this note.")
+
+STALE_TEXT = ("%s: these instruction lines name something that is gone (the code moved):\n%s\nTell the person, and "
+              "propose the fix. To make it: edit the line in its file; for a line under .claude/ or a rule kept by "
+              "nsit (rN), record the corrected rule with `nsit add` and replaces: <ref>.")
+
+STALE_STOP_TEXT = ("%s: changes made in this session left these instruction lines naming something that is gone:\n%s\n"
+                   "Update each line to match the code (edit it in its file; for a line under .claude/ or a rule kept "
+                   "by nsit, `nsit add` with replaces: <ref>), or tell the person why it should stay.")
 
 
 def nsit_calls(command):
@@ -155,6 +179,33 @@ def written_rules(root, data, text):
         "  %s  %s: %s" % (ref.ljust(width), where, line) for ref, where, line in found)
 
 
+def end_met(root, data):
+    """End every active rule whose check is true now; the ledger keeps them. Returns (ended, maybe), each a list
+    of (rule, why). The why names branches, tags or paths, never commit text."""
+    ended, maybe = [], []
+    for r in data["rules"]:
+        if r["status"] == "active" and r["check"]:
+            met, why = checks.condition(root, r["check"])
+            if met is True:
+                r.update(status="expired", ended="%s, checked by %s: %s" % (ledger.today(), PLUGIN, why))
+                ended.append((r, why))
+            elif met == "maybe":
+                maybe.append((r, why))
+    if ended:
+        ledger.save(root, data)
+    return ended, maybe
+
+
+def stale_key(found):
+    """What state.json keeps of a stale line: a hash, never its text. Line numbers left out: they shift."""
+    ref, _, _, problems = found
+    return hashlib.sha1((re.sub(r":\d+#", "#", ref) + "|".join(problems)).encode()).hexdigest()[:12]
+
+
+def stale_list(found):
+    return "\n".join("  %s  %s (%s)" % (ref, line, "; ".join(problems)) for ref, _, line, problems in found[:10])
+
+
 def relative(root, path):
     """path relative to the project, or None if outside. realpath on both: on macOS /var is /private/var."""
     real_root = os.path.realpath(root)
@@ -178,10 +229,23 @@ def handle(event, payload, root):
         if not ledger.ensure_dir(root):
             return None
         try:
-            note = scopes_note(ledger.load(root))
+            data = ledger.load(root)
         except ValueError:
-            note = ""
-        return context(event, SESSION_TEXT + note)
+            return context(event, SESSION_TEXT)
+        ended, maybe = end_met(root, data)
+        found = cli.stale(root, data)
+        state = ledger.load_state(root)
+        s = session(state, sid)
+        s["stale"] = sorted(set(s.get("stale", [])) | {stale_key(f) for f in found})  # Stop reports only newer ones
+        ledger.save_state(root, state)
+        notes = [SESSION_TEXT + scopes_note(data)]
+        if ended:
+            notes.append(ENDED_TEXT % (PLUGIN, "\n".join("- %s [%s]: %s" % (r["text"], r["id"], why) for r, why in ended)))
+        if maybe:
+            notes.append(MAYBE_TEXT % (PLUGIN, "\n".join("%s: %s" % (ledger.rule_line(r), why) for r, why in maybe)))
+        if found:
+            notes.append(STALE_TEXT % (PLUGIN, stale_list(found)))
+        return context(event, "\n\n".join(notes))
 
     if not ledger.usable_root(root):
         return None
@@ -192,6 +256,7 @@ def handle(event, payload, root):
         data = ledger.load(root)
     except ValueError:
         data = {"rules": []}
+    ended = end_met(root, data)[0] if event == "UserPromptSubmit" else []  # between turns only: never mid-turn
     rules = [r for r in data["rules"] if r["status"] == "active"]
     answer = None
 
@@ -206,6 +271,16 @@ def handle(event, payload, root):
         m, fix = CUES.search(prompt), CORRECTION.search(prompt)
         if fix or (m and STRONG_CUES.search(prompt)):
             s["cue_at"] = time.time()
+        if ended:
+            notes.append(ENDED_TEXT % (PLUGIN, "\n".join("- %s [%s]: %s" % (r["text"], r["id"], why) for r, why in ended)))
+        if DONE.search(prompt):
+            ending = [ledger.rule_line(r) for r in rules if r["until"] and checks.overlaps(r["until"], prompt)]
+            for rel, n, line in checks.instruction_lines(root, ledger.MARKER):
+                until = re.search(r"\buntil\b(.+)", line, re.I)
+                if until and checks.overlaps(until.group(1), prompt):
+                    ending.append("  %s  %s" % (cli.line_ref(rel, n, line), line))
+            if ending:
+                notes.append(EXPIRE_TEXT % (PLUGIN, "\n".join(ending[:3]), cli.EXPIRE_FORMAT))
         if fix:
             notes.append(CORRECTION_TEXT % (PLUGIN, fix.group(0), cli.ENFORCE_FORMAT, written_rules(root, data, prompt)))
         elif m:
@@ -240,10 +315,18 @@ def handle(event, payload, root):
             if new:
                 answer = show_first(event, new, "creating %s" % rel)
 
-    elif event == "Stop":
-        if not payload.get("stop_hook_active") and s.get("cue_at", 0) > state.get("last_add", 0) and not s.get("stop_asked"):
+    elif event == "Stop" and not payload.get("stop_hook_active") and not s.get("stop_asked"):
+        reasons = []  # one Stop block per session at most: each costs the person a turn
+        if "stale" in s:
+            new = [f for f in cli.stale(root, data) if stale_key(f) not in s["stale"]]
+            if new:
+                s["stale"] += [stale_key(f) for f in new]
+                reasons.append(STALE_STOP_TEXT % (PLUGIN, stale_list(new)))
+        if s.get("cue_at", 0) > state.get("last_add", 0):
+            reasons.append(STOP_TEXT)
+        if reasons:
             s["stop_asked"] = True
-            answer = {"decision": "block", "reason": STOP_TEXT}
+            answer = {"decision": "block", "reason": "\n\n".join(reasons)}
 
     if json.dumps(state, sort_keys=True) != before:
         ledger.save_state(root, state)
