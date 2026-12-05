@@ -405,14 +405,25 @@ def handle(event, payload, root):
     return answer
 
 
+def redacted(answer, root):
+    """What the plugin tells Claude is redacted too: it lands in the session transcript. The text values only,
+    before serializing: redacting the JSON itself could eat an escaping backslash and lose the whole answer."""
+    env = redact.env_values(root)
+    for part in [answer] + [v for v in answer.values() if isinstance(v, dict)]:
+        for key in ("additionalContext", "permissionDecisionReason", "reason"):
+            if isinstance(part.get(key), str):
+                part[key] = redact.redact(part[key], env)
+    return answer
+
+
 def main(argv):
     try:
         payload = json.load(sys.stdin)
         start = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
         root = start if os.environ.get("CLAUDE_PROJECT_DIR") else ledger.find_root(start)
         answer = handle(argv[1], payload, root)
-        if answer:  # what the plugin tells Claude is redacted too: it lands in the session transcript
-            print(redact.redact(json.dumps(answer), redact.env_values(root)))
+        if answer:
+            print(json.dumps(redacted(answer, root)))
     except Exception:
         pass  # fail open: the session must never break because of this plugin
     return 0

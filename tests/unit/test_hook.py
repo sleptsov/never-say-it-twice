@@ -711,3 +711,12 @@ def test_successful_output_without_a_could_not_run_phrase_is_left_alone(project,
     start(project, "f1")
     assert succeeded(project, command, stdout) == ""
     assert stop(project, "f1") is None
+
+
+def test_a_redacted_answer_is_still_valid_json(project):
+    """Redacting serialized JSON could eat an escaping backslash (API_KEY=\\"...\\") and lose the whole answer."""
+    start(project, "j1")
+    (project / "CLAUDE.md").write_text('# app\n\n- Set API_KEY="abc123def456" in .env before you deploy the api.\n'
+                                       '- Deploy the api only with `npm run deploy`.\n')
+    text = prompt(project, "You deployed the api without API_KEY again, I told you how to deploy.", sid="j1")
+    assert "API_KEY=" in text and "abc123def456" not in text          # run() already parsed the JSON
