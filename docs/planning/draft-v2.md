@@ -70,7 +70,7 @@ solution/
    - The person's objection is the rule's one reminder. From then on every matching call is denied, in every session, with the rule, who and why. (Owner's decision, step 3: a first hit "allowed with a reminder" can't work, because PreToolUse context arrives after the tool ran, so the reminder would come after a second break.)
    - `nsit enforce` takes the rule's id, the hashed ref of a line already in an instruction file, or the rule's text: an exact match is used, loose matches are listed with their refs, and no match records a new rule. A line in `CLAUDE.md` stays there; the ledger keeps a copy only to know what it blocks, and never renders it. Patterns are only ever added.
    - A correction cue ("I told you", "you edited X again", "how many times") gets its own nudge: the `nsit enforce` format and up to three written lines it may be about, with their refs. It also arms the Stop check. `nsit add` points to `nsit enforce` when the rule already exists.
-   - The deny text tells Claude to do it the rule's way, not to try the same thing another way, and not to offer to lift the block. A rule that denied a call since the person last wrote can't be replaced (`nsit add replaces:`) or ended (`nsit expire`). The person lifts a block by asking to change or end the rule. Replacing a rule, or its `CLAUDE.md` line, ends its block, and the output says so.
+   - The deny text tells Claude to do it the rule's way, not to try the same thing another way, and not to offer to lift the block. A rule that denied a call since the person last wrote can't be replaced (`nsit add replaces:`) or ended (`nsit expire`). The person lifts a block by asking to change or end the rule: `nsit expire` and `nsit add replaces:` refuse a blocked rule unless the person's latest message says that rule ended or changed, and an exception ("this once") never counts. Replacing a rule, or its `CLAUDE.md` line, ends its block, and the output says so.
    - The session-start text lists what is denied (patterns only, not the rules), so Claude can avoid it.
 
 ## Secrets (any = score 0)
@@ -92,7 +92,7 @@ solution/
 
 ## If time
 - Patterns on the content of an edit ("no `moment` imports").
-- Deny Bash commands that write into a blocked path (`sed -i`, `>`).
+- Deny Bash commands that write into a blocked path (`sed -i`, `>`): once `nsit expire` is gated, the remaining way around a block.
 
 ## Demo storyline (≤3 min, own project)
 S1: "Leave checkout alone until the redesign branch merges, Anna's call, it conflicts" → kept with who/why/until. `npm test` fails, `pnpm test:unit` works → learned.
