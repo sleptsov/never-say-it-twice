@@ -720,3 +720,18 @@ def test_a_redacted_answer_is_still_valid_json(project):
                                        '- Deploy the api only with `npm run deploy`.\n')
     text = prompt(project, "You deployed the api without API_KEY again, I told you how to deploy.", sid="j1")
     assert "API_KEY=" in text and "abc123def456" not in text          # run() already parsed the JSON
+
+
+
+def test_stop_skips_the_stale_check_when_session_start_ran_out_of_time(project, monkeypatch):
+    """On a big repo a cold session start may check fewer lines than a warm Stop: old lines would look new."""
+    repo_with_claude_md(project)
+    git(project, "mv", "src/cart", "src/basket")
+    from nsit import checks
+    real = checks.project_facts
+    monkeypatch.setattr(checks, "project_facts", lambda root: dict(real(root), deadline=0))
+    hook.handle("SessionStart", {"session_id": "b1"}, str(project))            # in-process: the patch applies
+    monkeypatch.setattr(checks, "project_facts", real)
+    state = json.loads((project / ".claude" / "nsit" / "state.json").read_text())
+    assert any(v.get("stale_partial") for v in state["sessions"].values())
+    assert stop(project, "b1") is None

@@ -161,10 +161,10 @@ def show(out, found):
         out.write("  %s  %s: %s\n" % (ref.ljust(width), where, line))
 
 
-def stale(root, data):
+def stale(root, data, facts=None):
     """(ref, where, line, problems) for instruction lines and kept rules that name a path, script or make target
-    that is gone. A kept rule's scope counts as named."""
-    facts, found = checks.project_facts(root), []
+    that is gone. A kept rule's scope counts as named. facts["timed_out"] says the answer is partial."""
+    facts, found = facts if facts is not None else checks.project_facts(root), []
     for rel, n, line in checks.instruction_lines(root, ledger.MARKER):
         gone = checks.problems(root, os.path.dirname(rel), checks.anchors(line), facts)
         if gone:

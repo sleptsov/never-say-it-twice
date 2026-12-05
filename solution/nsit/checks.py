@@ -322,7 +322,9 @@ def problems(root, here, named, facts):
             out.append("script %s is not in package.json" % name)
         elif kind == "make" and facts["targets"] is not None and name not in facts["targets"]:
             out.append("make target %s is not in the Makefile" % name)
-        elif kind == "path" and facts["git"] and time.time() < facts["deadline"]:
+        elif kind == "path" and facts["git"] and time.time() >= facts["deadline"]:
+            facts["timed_out"] = True  # a partial answer: the caller must not compare it with a full one
+        elif kind == "path" and facts["git"]:
             paths = list(dict.fromkeys([name.rstrip("/"), os.path.join(here, name).rstrip("/")]))
             if not any(os.path.exists(os.path.join(root, p)) for p in paths) and \
                     git(root, "rev-list", "-1", "HEAD", "--", *paths, timeout=2):

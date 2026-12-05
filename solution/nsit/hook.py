@@ -183,9 +183,10 @@ def context(event, text):
 def show_first(event, rules, what):
     """Show rules before the call runs. Context added here would only arrive after the tool ran, so this is a
     deny whose reason is the rule, and which says plainly that it is not a block."""
-    reason = ("%s: before %s, here %s you have not seen in this session:\n%s\n"
+    seen = "that applies" if all(not r["paths"] and not r["commands"] for r in rules) else "you have not seen in this session"
+    reason = ("%s: before %s, here %s %s:\n%s\n"
               "This is not a block. If the call still fits, make the same call again; if not, change it first."
-              % (PLUGIN, what, "is a rule" if len(rules) == 1 else "are rules", "\n".join(ledger.rule_line(r) for r in rules)))
+              % (PLUGIN, what, "is a rule" if len(rules) == 1 else "are rules", seen, "\n".join(ledger.rule_line(r) for r in rules)))
     return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
                                    "permissionDecisionReason": reason}}
 
@@ -282,10 +283,13 @@ def handle(event, payload, root):
         except ValueError:
             return context(event, SESSION_TEXT)
         ended, maybe = end_met(root, data)
-        found = cli.stale(root, data)
+        facts = checks.project_facts(root)
+        found = cli.stale(root, data, facts)
         state = ledger.load_state(root)
         s = session(state, sid)
         s["stale"] = sorted(set(s.get("stale", [])) | {stale_key(f) for f in found})  # Stop reports only newer ones
+        if facts.get("timed_out"):  # a big repo: a fuller check at Stop would take old lines for new ones
+            s["stale_partial"] = True
         ledger.save_state(root, state)
         notes = [SESSION_TEXT + scopes_note(data)]
         if ended:
@@ -387,7 +391,7 @@ def handle(event, payload, root):
 
     elif event == "Stop" and not payload.get("stop_hook_active") and not s.get("stop_asked"):
         reasons = []  # one Stop block per session at most: each costs the person a turn
-        if "stale" in s:
+        if "stale" in s and not s.get("stale_partial"):
             new = [f for f in cli.stale(root, data) if stale_key(f) not in s["stale"]]
             if new:
                 s["stale"] += [stale_key(f) for f in new]
