@@ -42,7 +42,7 @@ When the person says a rule was broken again, block what breaks it (commands, pa
 %s
 
 When the person says a rule no longer applies (its condition is met, or they drop it), end it; the ledger keeps it,
-with why it ended:
+with why it ended. Never use it to make a one-time exception: a blocked call stays blocked.
 %s
 
 Other commands:
@@ -108,6 +108,18 @@ def blocked_this_turn(root, data, ids):
     """Ids among ids whose block denied a call since the person last wrote: such a rule can't change yet."""
     state = ledger.load_state(root)
     return [i for i in ids if state.get("blocked", {}).get(i, 0) > state.get("last_prompt", 0)]
+
+
+def not_lifted(root, data, ids):
+    """Ids among ids whose rule blocks calls, and whose end the person's latest message did not state. Only the
+    person lifts a block, by saying the rule has ended; an exception for once is not that (no allow-once)."""
+    lift = ledger.load_state(root).get("lift", [])
+    return [r["id"] for r in data["rules"] if r["id"] in ids and ledger.blocked(r) and r["id"] not in lift]
+
+
+def lift_refusal(ids):
+    return ("%s blocks calls the person objected to; a one-time exception isn't possible. Tell the person what is "
+            "blocked and why. If the rule itself should end or change, they need to say so." % ", ".join(ids))
 
 
 def mirror_of(data, rel, text):
@@ -270,6 +282,8 @@ def cmd_add(root, raw, out):
     if held:
         return refuse(out, ["%s denied a call in this turn, so it can't be replaced now. Tell the person what was "
                             "blocked and why; only they can change the rule." % ", ".join(held)])
+    if not_lifted(root, data, ids):
+        return refuse(out, [lift_refusal(not_lifted(root, data, ids))])
     notes = []
     if commands and not paths and applies_everywhere(root, data, ids, remove):
         notes.append("commands: left out: it replaces something that applies everywhere, so it loads in every session too.")
@@ -432,6 +446,8 @@ def cmd_expire(root, raw, out):
     if held:
         return refuse(out, ["%s denied a call in this turn, so it can't end now. Tell the person what was blocked "
                             "and why; only they can end the rule." % ", ".join(held)], EXPIRE_FORMAT)
+    if not_lifted(root, data, ids):
+        return refuse(out, [lift_refusal(not_lifted(root, data, ids))], EXPIRE_FORMAT)
 
     env = redact.env_values(root)
     secret = any(redact.redact(v, env) != v for v in fields.values())

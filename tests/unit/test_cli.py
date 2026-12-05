@@ -30,6 +30,13 @@ def nsit(root, args, stdin="", cwd=None):
     return code, out.getvalue()
 
 
+def person_said_it_ended(root, *ids):
+    """What the hook stores when the person's message says these blocked rules ended."""
+    state = ledger.load_state(str(root))
+    state["lift"] = list(ids)
+    ledger.save_state(str(root), state)
+
+
 def ledger_rules(root):
     return json.loads((root / ".claude" / "nsit" / "ledger.json").read_text())["rules"]
 
@@ -447,6 +454,7 @@ def test_add_points_to_enforce_when_the_rule_already_exists(project):
 def test_replacing_a_written_line_ends_the_block_kept_for_it(project):
     ref = with_claude_md(project)
     nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    person_said_it_ended(project, "r1")
     code, out = nsit(project, ["add"], "text: Edit src/generated only through npm run gen\nwhy: y\nreplaces: %s\n" % ref)
     assert code == 0 and "Replaced r1" in out and "block (editing src/generated/**) ended" in out, out
     assert [r["status"] for r in ledger_rules(project)] == ["replaced", "active"]
@@ -530,6 +538,7 @@ def test_expire_a_kept_rule(project):
 def test_expire_by_id_of_a_written_line_ends_only_its_block(project):
     ref = with_claude_md(project)
     nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    person_said_it_ended(project, "r1")
     code, out = nsit(project, ["expire"], "rule: r1\nbecause: the generator is gone, prices are edited by hand now\n")
     assert code == 0 and "block (editing src/generated/**) ended" in out, out
     assert "The line stays in CLAUDE.md" in out and "rule: %s" % ref in out
@@ -539,6 +548,7 @@ def test_expire_by_id_of_a_written_line_ends_only_its_block(project):
 def test_expire_a_written_line_removes_it_and_keeps_a_record(project):
     ref = with_claude_md(project)
     nsit(project, ["enforce"], "rule: %s\npaths: src/generated\nwhy: x\n" % ref)
+    person_said_it_ended(project, "r1")
     code, out = nsit(project, ["expire"], "rule: %s\nbecause: the generator is gone\n" % ref)
     assert code == 0 and "Removed CLAUDE.md:4" in out and "block (editing src/generated/**) ended" in out, out
     assert GEN not in (project / "CLAUDE.md").read_text() and "npm install" in (project / "CLAUDE.md").read_text()

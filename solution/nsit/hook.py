@@ -44,6 +44,12 @@ CORRECTION = re.compile(
 DONE = re.compile(r"\b(?:merged|landed|shipped|released|done|finished|completed?|is over|no longer|not needed"
                   r"|lifted|went live|is live|ended)\b", re.I)
 
+# The person saying a rule changed: with DONE and the strong cues, it lets Claude end or replace a blocked rule.
+BACK = re.compile(r"\b(?:works (?:again|now)|is (?:fixed|back|installed)|(?:fixed|installed) now)\b", re.I)
+
+# An exception is not an end: "make an exception this once" never lets Claude lift a block (no allow-once).
+EXCEPTION = re.compile(r"\b(?:exception|this once|just once|one[- ]time|only this time|just this time)\b", re.I)
+
 SUBCOMMANDS = ("add", "enforce", "expire", "list", "help")
 _FIRST = re.compile(r"^nsit(?: +(%s))?(?: +[A-Za-z0-9_.:/@=-]+)*(?: *<< *(['\"])([A-Za-z_][A-Za-z0-9_]*)\2)? *$"
                     % "|".join(SUBCOMMANDS))
@@ -264,6 +270,10 @@ def handle(event, payload, root):
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt", "")
         state["last_prompt"] = time.time()  # a new turn: a rule that blocked in the last one may change now
+        words = checks.tokens(prompt.replace("-", " "))
+        state["lift"] = [r["id"] for r in rules if ledger.blocked(r) and not EXCEPTION.search(prompt)
+                         and (DONE.search(prompt) or STRONG_CUES.search(prompt) or BACK.search(prompt))
+                         and words & checks.tokens((r["text"] + " " + r["until"]).replace("-", " "))]  # ids only
         notes = []
         named = unseen(s, [r for r in rules if r["paths"] and checks.mentioned(checks.folder_words(r["paths"]), prompt)])
         if named:
