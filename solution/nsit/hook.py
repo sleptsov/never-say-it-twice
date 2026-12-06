@@ -397,7 +397,8 @@ def handle(event, payload, root):
 
     elif event in ("PostToolUse", "PostToolUseFailure") and payload.get("tool_name") == "Bash" and not payload.get("is_interrupt"):
         command = payload.get("tool_input", {}).get("command", "").strip()
-        first = command.split()[0] if command else ""
+        # The command after any leading `cd dir &&` or `cd dir;`: `cd app && npm test` is npm, not exploring.
+        first = (re.sub(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)+", "", command).split() or [""])[0]
         if event == "PostToolUse":  # read for the strong phrases only: the exit code is not there
             out = payload.get("tool_response") or {}
             out = "%s\n%s" % (out.get("stdout", ""), out.get("stderr", "")) if isinstance(out, dict) else str(out)

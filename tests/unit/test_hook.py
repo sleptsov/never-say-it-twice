@@ -659,6 +659,9 @@ def test_stop_is_quiet_once_the_lesson_is_recorded(project):
     ("python manage.py test", "Exit code 1\nModuleNotFoundError: No module named 'django'", True),
     ("npm test", "Exit code 1\n  1 failing\n  AssertionError: expected 12", False),   # a failing test is no lesson
     ("cat docs/setup.md", "Exit code 1\ncat: docs/setup.md: No such file or directory", False),  # exploring
+    ("cd app && npm test", "Exit code 127\n> jest\nsh: jest: command not found", True),  # cd first: still the command
+    ("cd app; npm run lint", 'Exit code 1\nnpm ERR! Missing script: "lint"', True),
+    ("cd missing-dir", "Exit code 1\ncd: no such file or directory: missing-dir", False),  # a cd alone is exploring
     ("nsit list", "Exit code 127\nnsit: command not found", False),
 ])
 def test_which_failures_count(project, command, error, nudge):
@@ -788,6 +791,12 @@ def test_a_lesson_command_that_still_cannot_start_is_blocked_with_the_rule(proje
     assert tool(project, "Bash", sid="k3", command="npm run test:unit") is None
     assert stop(project, "k2") is None                                            # the lesson exists: nothing to ask
     assert "person asked" not in start(project, "k4") and "running npm test" in start(project, "k4")
+
+
+def test_a_lesson_command_after_cd_that_still_cannot_start_is_blocked_too(project):
+    lesson(project)
+    assert "blocks it" in failed(project, "cd app && npm test", NOT_FOUND, sid="k2")
+    assert denied(tool(project, "Bash", sid="k3", command="npm test"))
 
 
 def test_a_piped_lesson_command_that_still_cannot_start_is_blocked_too(project):
