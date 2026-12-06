@@ -4,7 +4,7 @@ A Claude Code plugin that remembers what was agreed in a project, with who said 
 
 Claude decides what is worth keeping, in the session you are already in. Plain code decides where it goes, keeps the files clean, ends rules and enforces them. The plugin makes no model calls and no network calls of its own.
 
-**Demo video:** (link to come)
+**Demo video:** [youtu.be/ZTCwtzPDNCg](https://youtu.be/ZTCwtzPDNCg)
 
 ## Install
 
