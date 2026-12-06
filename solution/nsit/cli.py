@@ -109,7 +109,7 @@ def person(root, who):
     return who if who and "@" not in who else "unknown"
 
 
-def blocked_this_turn(root, data, ids):
+def blocked_this_turn(root, ids):
     """Ids among ids whose block denied a call since the person last wrote: such a rule can't change yet."""
     state = ledger.load_state(root)
     return [i for i in ids if state.get("blocked", {}).get(i, 0) > state.get("last_prompt", 0)]
@@ -295,7 +295,7 @@ def cmd_add(root, raw, out):
     if errors:
         return refuse(out, errors)
     removed_lines(root, data, ids, remove)
-    held = blocked_this_turn(root, data, ids)
+    held = blocked_this_turn(root, ids)
     if held:
         return refuse(out, ["%s denied a call in this turn, so it can't be replaced now. Tell the person what was "
                             "blocked and why; only they can change the rule." % ", ".join(held)])
@@ -465,7 +465,7 @@ def cmd_expire(root, raw, out):
     if errors:
         return refuse(out, errors, EXPIRE_FORMAT)
     lines = removed_lines(root, data, ids, remove)
-    held = blocked_this_turn(root, data, ids)
+    held = blocked_this_turn(root, ids)
     if held:
         return refuse(out, ["%s denied a call in this turn, so it can't end now. Tell the person what was blocked "
                             "and why; only they can end the rule." % ", ".join(held)], EXPIRE_FORMAT)
