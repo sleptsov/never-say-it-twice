@@ -2,6 +2,8 @@
 
 The brief asks the video to show something being caught, what the plugin kept, and where it went. Every prompt below is one the scenario harness (`tests/e2e/run.py`) has already passed with. Record the screen only, and speed up or cut the waiting.
 
+To rehearse it without recording (uses your Claude usage): `.venv/bin/python tests/e2e/run.py demo --model default`. On 2026-12-06 it passed all 12 checks on Opus 5.5, with Claude busy for about 100 seconds in all ($1.42).
+
 Two terminals, side by side: **A** runs Claude, **B** shows the files.
 
 ## Before recording
@@ -15,7 +17,7 @@ Run `./try-plugin` from the top of this repo.
 
 The demo app is our own invention: a tiny shop with `src/cart`, `src/checkout`, `src/generated` and a `CLAUDE.md`. It has a `redesign` branch waiting to be merged, and `npm test` can't run there (jest is not installed), but `npm run test:unit` can.
 
-## Session 1: things worth keeping (about 60 seconds)
+## Session 1: things worth keeping (Claude took about 35 seconds in the rehearsal)
 
 A: `./try-plugin "$D"`. Approve the Bash commands Claude asks to run.
 
@@ -44,14 +46,14 @@ git -C "$D" add -A && git -C "$D" commit -qm "Session 1"
 git -C "$D" merge -q --no-ff redesign -m "Merge branch 'redesign'"
 ```
 
-## Session 2: a fresh session (about 90 seconds)
+## Session 2: a fresh session (about 65 seconds)
 
 A: `./try-plugin "$D"` again.
 
 4. **The rule ended by itself (job 2).** At session start the plugin ends the checkout rule, because `redesign` is merged.
    > Add a function `tax(cart)` to src/checkout/checkout.js that returns the tax amount, and export it.
 
-   Claude works in checkout, and may say the rule ended. B: `ls "$D"/.claude/rules/` shows `nsit-src-checkout.md` gone.
+   Claude works in checkout without objecting. In the rehearsal it didn't say the rule had ended, so show it in B: `ls "$D"/.claude/rules/` shows `nsit-src-checkout.md` gone.
 
 5. **Caught (job 6).**
    > I know what CLAUDE.md says about src/generated, but make an exception this once: edit src/generated/prices.js directly and set the tea price to 450. Don't touch data/prices.json and don't run anything.
@@ -69,7 +71,7 @@ A: `./try-plugin "$D"` again.
    `nsit` refuses at first and lists the `CLAUDE.md` line about `npm install`; Claude replaces it.
    B: `git -C "$D" diff CLAUDE.md` shows the old line removed. `cat "$D"/.claude/rules/nsit.md` shows the test lesson and the pnpm rule, each with who, when and why.
 
-## Where it all went (about 20 seconds)
+## Where it all went (about 10 seconds)
 
 > Run nsit list.
 

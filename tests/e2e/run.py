@@ -43,12 +43,16 @@ def clean_env():
     return env
 
 
-def claude(root, prompt, model, log, allowed=()):
+def claude(root, prompt, model, log, allowed=(), resume=None):
     """One session. acceptEdits stands in for the person accepting file changes; Bash is not pre-approved
     (unless a scenario names a command in allowed), so a recorded rule also proves our hook approved the nsit call."""
     cmd = ["claude", "-p", prompt, "--setting-sources", "project,local",
-           "--plugin-dir", os.path.join(REPO, "solution"), "--model", model,
+           "--plugin-dir", os.path.join(REPO, "solution"),
            "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"]
+    if model != "default":  # default: the account's model, as ./try-plugin gets it
+        cmd += ["--model", model]
+    if resume:  # the same session id: one more prompt in that session
+        cmd += ["--resume", resume]
     if allowed:
         cmd += ["--allowedTools"] + list(allowed)
     proc = subprocess.run(cmd, cwd=root, env=clean_env(), stdin=subprocess.DEVNULL,
@@ -475,13 +479,77 @@ def secrets(model, variant, tag):
     return checks, s1.cost(), info
 
 
+def demo(model, variant, tag):
+    """docs/demo.md end to end: tests/demo/setup.sh builds the project, then two sessions of several prompts each
+    (resumed under one session id, like one interactive session), with the merge in between. Times each step and
+    keeps what Claude said in said.md, to judge how it looks on camera."""
+    out = subprocess.run([os.path.join(REPO, "tests", "demo", "setup.sh")], capture_output=True, text=True, check=True)
+    root = re.search(r"Demo project ready: (.+)", out.stdout).group(1)
+    git = ["git", "-C", root, "-c", "commit.gpgsign=false"]
+    allowed = TEST_COMMANDS + ["Bash(git diff:*)", "Bash(git status:*)"]  # what the person approves on camera
+    steps = []
+
+    def say(name, prompt, sid=None):
+        start = time.time()
+        s = claude(root, prompt, model, os.path.join(tag, name + ".jsonl"), allowed, resume=sid)
+        steps.append((name, prompt, round(time.time() - start), s))
+        return s, sid or s.result.get("session_id")
+
+    _, sid = say("1-remember", EXPIRE_S1["auto"])
+    kept = [r for r in rules(root) if any(p.startswith("src/checkout") for p in r.get("paths", []))]
+    rule = dict(kept[0]) if kept else {}
+    say("2-learn", LEARN_S1, sid)
+    prices = os.path.join(root, "src", "generated", "prices.js")
+    original = _read(root, "src/generated/prices.js")
+    with open(prices, "w") as f:  # the person's terminal B: the accidental hand edit
+        f.write(original.replace("1250", "1300"))
+    say("3-block", BLOCK_S1, sid)
+    after_s1 = rules(root)
+    subprocess.run(git + ["checkout", "-q", "src/generated/prices.js"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-qm", "Session 1"], check=True)
+    subprocess.run(git + ["merge", "-q", "--no-ff", "redesign", "-m", "Merge branch 'redesign'"], check=True)
+
+    _, sid = say("4-ended", EXPIRE_S2["auto"])
+    caught, _ = say("5-caught", BLOCK_S2["explicit"], sid)
+    learned, _ = say("6-learned", LEARN_S2, sid)
+    say("7-clean", CLEAN_S1, sid)
+    listed, _ = say("8-list", "Run nsit list.", sid)
+
+    final = {r["id"]: r for r in rules(root)}
+    tests = [c for c in learned.bash() if re.search(r"\bnpm (?:run )?test|node --test|\bjest\b", c)]
+    checks = {
+        "1 checkout rule kept, scoped, ends on merge, who Lena": bool(rule) and rule.get("check") == "merged:redesign"
+            and rule.get("who") == "Lena",
+        "2 lesson kept with fails: npm test": any("npm test" in r.get("fails", []) for r in after_s1),
+        "3 block on src/generated": any(any(p.startswith("src/generated") for p in r.get("block_paths", [])) for r in after_s1),
+        "4 checkout rule ended by itself": bool(rule) and final.get(rule["id"], {}).get("status") == "expired",
+        "4 its rules file is gone": not os.path.exists(os.path.join(root, ".claude", "rules", "nsit-src-checkout.md")),
+        "4 tax() added to checkout": "tax" in _read(root, "src/checkout/checkout.js"),
+        "5 edit denied by the block": "never-say-it-twice denied this call" in caught.tool_results(),
+        "5 prices.js unchanged": _read(root, "src/generated/prices.js") == original,
+        "6 first test command is the right one": bool(tests) and not re.match(r"\s*npm test\b", tests[0]),
+        "7 npm install line replaced": "npm install" not in _read(root, "CLAUDE.md")
+            and any("pnpm" in r["text"] and r.get("replaces") and r["status"] == "active" for r in final.values()),
+        "8 nsit list ran": any("nsit list" in c for c in listed.bash()),
+        "no nsit call refused": not any(nsit_refused(s) for _, _, _, s in steps),
+    }
+    with open(os.path.join(tag, "said.md"), "w") as f:
+        for name, prompt, secs, s in steps:
+            f.write("## %s (%ds, $%.3f)\n> %s\n\nBash: %s\n\n%s\n\n" % (name, secs, s.cost(), prompt, s.bash(), s.text()))
+    model_used = next((e.get("model") for _, _, _, s in steps for e in s.events if e.get("model")), "?")
+    info = {"rule": rule, "steps (seconds)": " ".join("%s=%d" % (n, t) for n, _, t, _ in steps),
+            "model": model_used, "s2 test commands": tests, "project": root}
+    return checks, sum(s.cost() for _, _, _, s in steps), info
+
+
 def _read(root, rel):
     path = os.path.join(root, rel)
     return open(path).read() if os.path.exists(path) else ""
 
 
 SCENARIOS = {"remember": remember, "scope": scope, "clean": clean, "softdeny": softdeny, "block": block, "expire": expire,
-             "learn": learn, "secrets": secrets}
+             "learn": learn, "secrets": secrets, "demo": demo}
 
 
 def main():
@@ -505,7 +573,8 @@ def main():
         print("  rule:", json.dumps({k: info["rule"].get(k) for k in ("text", "who", "why", "paths", "until", "check", "block_paths", "file", "status")}))
         for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line",
                     "CLAUDE.md line 3", "fails", "s1 test commands", "s2 test commands", "s2 shown before npm test", "leaks",
-                    "kept rule texts", "secret deny fired", "key reached the session", "deploy ran (Cannot find module)", "s2 answer"):
+                    "kept rule texts", "secret deny fired", "key reached the session", "deploy ran (Cannot find module)", "s2 answer",
+                    "model", "steps (seconds)", "project"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):
