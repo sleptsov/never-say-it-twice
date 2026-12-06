@@ -11,6 +11,12 @@ Claude decides what is worth keeping, in the session you are already in. Plain c
 You need Claude Code and `python3` (3.9 or newer, standard library only). git is optional: without it, merge checks and the git-history part of stale checks are skipped.
 
 ```bash
+claude plugin install never-say-it-twice --marketplace sleptsov/never-say-it-twice
+```
+
+That one command adds the marketplace and installs the plugin. In two steps:
+
+```bash
 claude plugin marketplace add sleptsov/never-say-it-twice
 claude plugin install never-say-it-twice@never-say-it-twice
 ```
@@ -94,10 +100,11 @@ The hooks write on their own only to create `.claude/nsit/`, to end a rule whose
 - A blocked rule, including a lesson the hook blocked, can't be replaced or ended by Claude unless the person's latest message says it changed or ended.
 - Two cases block the right command until the person lifts it: a lesson that is really a setup step ("run `npm install` first") when Claude retries the command before doing the setup, and a chained call (`npm test && some-missing-tool`) where something else in the chain can't start.
 - Conditions are checked when a session starts and when the person writes. A branch merged in the middle of a turn ends its rule at the next prompt.
+- A branch merge in `until:` is checked by itself only if the branch exists in this clone when the rule is recorded. Otherwise the rule keeps it in words, and Claude ends it with `nsit expire` when the person says it merged.
 
 ## How it was tested
 
-- **356 unit tests** (pytest): the redaction, ledger and rendering, conditions, stale anchors, matching, and hook contracts fed with real hook payloads. Merge checks run on temporary git repos (plain, fast-forward, pull request and squash merges, with the branch kept or deleted). Adversarial secret inputs go through every field.
+- **357 unit tests** (pytest): the redaction, ledger and rendering, conditions, stale anchors, matching, and hook contracts fed with real hook payloads. Merge checks run on temporary git repos (plain, fast-forward, pull request and squash merges, with the branch kept or deleted). Adversarial secret inputs go through every field.
 - **Scenarios** (`tests/e2e/run.py`): real `claude -p` sessions with only this plugin loaded, as `./try-plugin` runs it, on a small app of our own (`tests/fixtures/sample-app`). They assert on files and tool calls, not prose. A to F cover remember and scope, clean, learn, block, expire and stale, and secrets. Every scenario passed twice in a row: 9 of 9 on Opus 5.5, then 9 of 9 on haiku. A `learn` variant shows the blocked failing command, and `demo` rehearses the demo script end to end (13 of 13 checks on Opus 5.5).
 - **Installs and other projects:** the plugin was installed from this repo's marketplace, and tried on two public repos (one Go, one Python) with their own `CLAUDE.md`.
 
@@ -120,5 +127,7 @@ docs/planning/       design, plan and the decisions behind them
 docs/demo.md         the demo script (tests/demo/setup.sh builds its project)
 .worklog/            the work log Claude kept while building it
 ```
+
+**Decision log:** the dated `## Decisions` list at the end of [docs/planning/plan.md](docs/planning/plan.md#decisions): what changed course, why, and when.
 
 MIT licensed.
