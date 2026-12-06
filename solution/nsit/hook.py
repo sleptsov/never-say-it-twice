@@ -27,11 +27,14 @@ CUES = re.compile(
     re.I)
 
 # The few that almost always mean "keep this". Only these arm the Stop check: a Stop block costs a turn.
-STRONG_CUES = re.compile(
-    r"\b(?:from now on|going forward|from here on|(?:we|they)(?:'ve| have)? agreed|i told you|told you (?:before|already)"
-    r"|(?:did it|doing it|that) again|remember (?:that|to)|don'?t ever|do not ever|never again|no longer"
-    r"|(?:moved|switched) (?:to|from)|we now use|stop (?:doing|using))\b",
-    re.I)
+# Strong cues either change a rule or repeat it. Both are worth recording; only a change can lift a block.
+CHANGE_CUES = (r"from now on|going forward|from here on|(?:we|they)(?:'ve| have)? agreed|no longer"
+               r"|(?:moved|switched) (?:to|from)|we now use|stop (?:doing|using)")
+REPEAT_CUES = (r"i told you|told you (?:before|already)|(?:did it|doing it|that) again|remember (?:that|to)"
+               r"|don'?t ever|do not ever|never again")
+STRONG_CUES = re.compile(r"\b(?:%s|%s)\b" % (CHANGE_CUES, REPEAT_CUES), re.I)
+CHANGED = re.compile(r"\b(?:%s)\b" % CHANGE_CUES, re.I)
+REPEATED = re.compile(r"\b(?:%s)\b" % REPEAT_CUES, re.I)
 
 # The person objecting that a rule was broken, not just a request ("can you run it again?" is not one).
 # A dot followed by a letter is a file name (prices.js), not the end of the sentence.
@@ -331,8 +334,10 @@ def handle(event, payload, root):
         prompt = payload.get("prompt", "")
         state["last_prompt"] = time.time()  # a new turn: a rule that blocked in the last one may change now
         words = checks.tokens(prompt.replace("-", " "))
+        # The person repeating a rule or objecting that it was broken never lifts its block, whatever else they say.
         state["lift"] = [r["id"] for r in rules if ledger.blocked(r) and not EXCEPTION.search(prompt)
-                         and (DONE.search(prompt) or STRONG_CUES.search(prompt) or BACK.search(prompt))
+                         and not (REPEATED.search(prompt) or CORRECTION.search(prompt))
+                         and (DONE.search(prompt) or CHANGED.search(prompt) or BACK.search(prompt))
                          and words & checks.tokens((r["text"] + " " + r["until"]).replace("-", " "))]  # ids only
         notes = []
         named = unseen(s, [r for r in rules if r["paths"] and checks.mentioned(checks.folder_words(r["paths"]), prompt)])
