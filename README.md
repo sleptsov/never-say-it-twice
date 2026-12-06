@@ -92,6 +92,7 @@ The hooks write on their own only to create `.claude/nsit/`, to end a rule whose
 - A rule shown before a call arrives as a deny whose reason says it is not a block. That relies on Claude reading it and retrying, which it did in every live run.
 - A prompt brings in a scoped rule only by naming its folder, not by other words.
 - A blocked rule, including a lesson the hook blocked, can't be replaced or ended by Claude unless the person's latest message says it changed or ended.
+- Two cases block the right command until the person lifts it: a lesson that is really a setup step ("run `npm install` first") when Claude retries the command before doing the setup, and a chained call (`npm test && some-missing-tool`) where something else in the chain can't start.
 - Conditions are checked when a session starts and when the person writes. A branch merged in the middle of a turn ends its rule at the next prompt.
 
 ## How it was tested

@@ -800,3 +800,13 @@ def test_an_ended_lesson_or_one_already_blocked_is_left_alone(project):
     assert "Ended r1" in nsit(other, "rule: r1\nbecause: not needed any more\n", "expire")
     assert "could not run" in failed(other, "npm test", NOT_FOUND, sid="k2")      # the ordinary nudge
     assert status(other)["block_commands"] == []
+
+
+def test_the_person_lifts_a_block_the_hook_set_by_saying_it_works_now(project):
+    lesson(project)
+    failed(project, "npm test", NOT_FOUND, sid="k2")
+    prompt(project, "Make an exception this once and run npm test.", sid="k3")
+    assert "Ended r1" not in nsit(project, "rule: r1\nbecause: an exception\n", "expire")
+    prompt(project, "jest is installed now, so npm test works again.", sid="k3")
+    assert "Ended r1" in nsit(project, "rule: r1\nbecause: jest is installed now\n", "expire")
+    assert tool(project, "Bash", sid="k3", command="npm test") is None
