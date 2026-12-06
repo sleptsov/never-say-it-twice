@@ -97,7 +97,7 @@ The hooks write on their own only to create `.claude/nsit/`, to end a rule whose
 
 ## How it was tested
 
-- **338 unit tests** (pytest): the redaction, ledger and rendering, conditions, stale anchors, matching, and hook contracts fed with real hook payloads. Merge checks run on temporary git repos (plain, fast-forward, pull request and squash merges, with the branch kept or deleted). Adversarial secret inputs go through every field.
+- **339 unit tests** (pytest): the redaction, ledger and rendering, conditions, stale anchors, matching, and hook contracts fed with real hook payloads. Merge checks run on temporary git repos (plain, fast-forward, pull request and squash merges, with the branch kept or deleted). Adversarial secret inputs go through every field.
 - **Scenarios** (`tests/e2e/run.py`): real `claude -p` sessions with only this plugin loaded, as `./try-plugin` runs it, on a small app of our own (`tests/fixtures/sample-app`). They assert on files and tool calls, not prose. A to F cover remember and scope, clean, learn, block, expire and stale, and secrets. Every scenario passed twice in a row: 9 of 9 on Opus 5.5, then 9 of 9 on haiku. A `learn` variant shows the blocked failing command, and `demo` rehearses the demo script end to end (13 of 13 checks on Opus 5.5).
 - **Installs and other projects:** the plugin was installed from this repo's marketplace, and tried on two public repos (one Go, one Python) with their own `CLAUDE.md`.
 
