@@ -34,9 +34,12 @@ STRONG_CUES = re.compile(
     re.I)
 
 # The person objecting that a rule was broken, not just a request ("can you run it again?" is not one).
+# A dot followed by a letter is a file name (prices.js), not the end of the sentence.
 CORRECTION = re.compile(
     r"\b(?:i(?:'ve| have)? told you|told you (?:before|already|not to)|how many times|you keep \w+ing"
-    r"|you(?:'ve| have)? (?:just |still )?(?:\w+ed|ran|wrote|broke|made|did|put)\b[^.!?\n]{0,60}\bagain"
+    r"|(?:you(?:'ve| have)? (?:just |still )?(?:(?!need\b)\w+ed|ran|wrote|broke|made|did|put)|why did you \w+)\b"
+    r"(?:[^.!?\n]|\.(?=\w)){0,60}\bagain"
+    r"|stop (?:editing|touching|changing|modifying)"
     r"|(?:don'?t|do not|never) do (?:that|this|it) again)\b",
     re.I)
 
