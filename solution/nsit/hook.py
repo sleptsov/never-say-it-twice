@@ -79,7 +79,7 @@ When the person says something that should still hold in a later session, record
 
 Run `nsit` as a command of its own (several `nsit` calls in a row are fine, but no pipes or other programs in the same call): then it needs no permission prompt. If a call is refused, run it again on its own.
 
-Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all. When the person says one no longer applies (its condition is met, or they drop it), end it with `nsit expire` (`nsit help` shows the format).""" % (PLUGIN, cli.FORMAT)
+Rules kept so far load from .claude/rules/nsit*.md; `nsit list` shows them all. When the person says one no longer applies (its condition is met, or they drop it), end it with `nsit expire` (`nsit help` shows the format). When the person says a rule was broken again, recording it again won't stop it: block what breaks it with `nsit enforce`.""" % (PLUGIN, cli.FORMAT)
 
 CUE_TEXT = ("%s: this message may hold a decision or rule worth keeping (it says \"%s\"). If it should last beyond "
             "this task, record it with `nsit add` (text, who, why, and paths, commands, until or replaces if they apply), then continue. "

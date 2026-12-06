@@ -55,6 +55,12 @@ def test_session_start_creates_the_folder_and_explains_how_to_record(project):
     assert "only when you read or write" not in text
 
 
+def test_session_start_says_how_to_block_a_rule_broken_again(project):
+    # No cue pattern catches every way a person objects; the session text covers the rest.
+    text = start(project)
+    assert "broken again" in text and "`nsit enforce`" in text
+
+
 def test_session_start_names_scopes_but_not_their_rules(project):
     run("SessionStart", payload("rules-and-deny/SessionStart-1.json", project), project)
     (project / ".claude" / "nsit" / "ledger.json").write_text(json.dumps({"version": 1, "rules": [
