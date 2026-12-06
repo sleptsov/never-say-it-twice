@@ -77,7 +77,7 @@ solution/
 ## Secrets (any = score 0)
 - **One write function.** Every file the plugin writes goes through it, and it redacts the final text. A unit test fails if any other code opens a file for writing. One exception lives next to it: removing a replaced line from the person's own instruction file writes the old text minus that line, unredacted, because the result can't gain a secret and rewriting their other lines would be a change nobody proposed.
 - **Detectors:** the kit's own `check` patterns as the floor, `NAME=value` where the name looks secret, phrases like "password is …", long random strings, and the exact values found in `.env*`.
-- **`.env*` is read in memory only**, to refuse to write any value from it. Nothing from it is stored or shown to Claude.
+- **`.env*` is read in memory only**, to refuse to write any value from it. Nothing from it is stored or shown to Claude. One exception: a value that only names a file or folder of the project (`DB_NAME=checkout` next to `src/checkout/`) is not treated as a secret, unless its key names one (TOKEN, PASSWORD, API_KEY…). The project shows that name already, and redacting it would break a rule's scope.
 - **Never stored:** command output, the person's raw words (`quote` is gone), anything from a payload path (the username hides in `transcript_path`). Paths are kept relative to the project.
 - **Not used:** `CLAUDE_PLUGIN_DATA`, logs, network.
 - **Claude writing a secret itself:** PreToolUse denies a Write, Edit or MultiEdit to an instruction file (`CLAUDE.md`, `CLAUDE.local.md`, nested `CLAUDE.md`, `.claude/rules/*.md`) when the file would hold more secrets after the call than before, so a UUID already there is not new. The reason never repeats the value.
