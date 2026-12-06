@@ -5,7 +5,7 @@
     {
       "name": "never-say-it-twice",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "A project memory for Claude: keeps what was agreed, who said it and why, and brings it back where it applies."
     }
   ]
 }
