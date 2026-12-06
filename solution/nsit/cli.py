@@ -59,7 +59,7 @@ Rules are kept in .claude/nsit/ledger.json and written to .claude/rules/nsit*.md
 ADD_KEYS = ("text", "who", "why", "paths", "commands", "until", "replaces", "new", "fails")
 ENFORCE_KEYS = ("rule", "commands", "paths", "who", "why", "new")
 EXPIRE_KEYS = ("rule", "because", "who")
-REF = r"r\d+|.+:\d+(?:#[0-9a-f]{6})?"
+REF = r"r\d+|[^\s:]+:\d+(?:#[0-9a-f]{6})?"  # no spaces: "Never deploy after 17:00" is text, not a ref
 NOT_A_NAME = {"me", "i", "user", "the user", "you", "myself", "the person", "unknown"}
 # What Claude writes when a field doesn't apply; stored as empty.
 BLANK = {"", "not stated", "none", "n/a", "na", "-", "no", "nothing", "not given", "everywhere", "all", "global",

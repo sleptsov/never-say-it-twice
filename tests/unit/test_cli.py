@@ -434,6 +434,14 @@ def test_enforce_a_rule_nobody_wrote_records_it(project):
     assert ledger.load_state(str(project))["last_add"] > 0                       # disarms the Stop check
 
 
+def test_enforce_a_rule_whose_text_ends_in_a_time_takes_it_as_text(project):
+    # "after 17:00" looks like file:line; a ref never has spaces
+    code, out = nsit(project, ["enforce"], "rule: Never deploy after 17:00\ncommands: ./deploy.sh\nwhy: not stated\n")
+    assert code == 0, out
+    [rule] = ledger_rules(project)
+    assert (rule["text"], rule["block_commands"]) == ("Never deploy after 17:00", ["./deploy.sh"])
+
+
 def test_enforce_again_adds_patterns_and_never_removes_them(project):
     nsit(project, ["add"], "text: Use pnpm, not npm\nwhy: faster installs\n")
     nsit(project, ["enforce"], "rule: r1\ncommands: npm install\nwhy: x\n")
