@@ -2,6 +2,11 @@
 
 A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in.
 
+## Commits
+
+Write new commit messages in Conventional Commits style: `type(scope): summary`, with types such as `feat`, `fix`, `docs`, `test`, `refactor`, `chore`.
+Never rewrite history: no squash, rebase, amending pushed commits or force-push. The challenge requires the history as it is.
+
 <work-log>
 <!-- DO NOT EDIT -->
 Keep a work log in `.worklog/` as you go. It is part of the hand-in.
