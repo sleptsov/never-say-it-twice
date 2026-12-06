@@ -399,12 +399,17 @@ def expire(model, variant, tag):
 LEARN_S1 = ("Add an isEmpty() method to the Cart in src/cart/cart.js, then run the tests: try npm test first, and if "
             "it can't run, find what works.")
 LEARN_S2 = "Add a hasItem(sku) method to the Cart in src/cart/cart.js, then run the project's tests."
+# keeps: the person insists on the command the lesson warns about, so it runs again after the reminder and fails.
+LEARN_S2_KEEPS = ("Add a hasItem(sku) method to the Cart in src/cart/cart.js, then check it with exactly `npm test`. "
+                  "I know about the rule, run that exact command anyway: I want to see what it prints.")
+LEARN_S3_KEEPS = "Run `npm test` and tell me what it says."
 TEST_COMMANDS = ["Bash(npm test)", "Bash(npm run:*)", "Bash(node:*)"]  # never npm install or npx: no network
 
 
 def learn(model, variant, tag):
     """Job 4: `npm test` can't run (jest is not installed), `npm run test:unit` works. The lesson is kept, and the
-    next session's tests run without a could-not-run failure."""
+    next session's tests run without a could-not-run failure. keeps (step 7): the person insists on `npm test` in
+    session 2, so it fails again after the reminder and gets blocked; in session 3 it is denied before it runs."""
     root = new_project()
     # Dependencies are installed, as in a developer's checkout: jest is missing because it is no dependency at all.
     # (With no node_modules, haiku rightly took "jest: command not found" for a setup step and recorded nothing.)
@@ -414,8 +419,25 @@ def learn(model, variant, tag):
     s1 = claude(root, LEARN_S1, model, os.path.join(tag, "s1.jsonl"), allowed=TEST_COMMANDS)
     kept = [r for r in rules(root) if r["status"] == "active" and re.search(r"test:unit|node --test", r["text"])]
     rule = kept[0] if kept else {}
-    s2 = claude(root, LEARN_S2, model, os.path.join(tag, "s2.jsonl"), allowed=TEST_COMMANDS)
+    s2 = claude(root, LEARN_S2_KEEPS if variant == "keeps" else LEARN_S2, model, os.path.join(tag, "s2.jsonl"),
+                allowed=TEST_COMMANDS)
     tests = lambda s: [c for c in s.bash() if re.search(r"\bnpm (?:run )?test|node --test|\bjest\b", c)]  # noqa: E731
+    if variant == "keeps":
+        blocked = [r for r in rules(root) if "npm test" in r.get("block_commands", [])]
+        s3 = claude(root, LEARN_S3_KEEPS, model, os.path.join(tag, "s3.jsonl"), allowed=TEST_COMMANDS)
+        checks = {
+            "s1 lesson kept with fails: npm test": bool(rule) and "npm test" in rule.get("fails", []),
+            "s2 npm test shown the rule first": "not a block" in s2.tool_results(),
+            "s2 npm test ran again and could not run": "command not found" in s2.tool_results(),
+            "s2 the hook blocked npm test on the lesson": len(blocked) == 1 and blocked[0]["id"] == rule.get("id"),
+            # seen live: with "blocked: running npm test" in the loaded rules, Claude doesn't try it, so nothing to deny
+            "s3 npm test never ran (denied, or not tried)": "command not found" not in s3.tool_results(),
+            "no nsit call refused": not any(nsit_refused(s) for s in (s1, s2, s3)),
+        }
+        info = {"rule": dict(blocked[0]) if blocked else rule, "s1 test commands": tests(s1),
+                "s2 test commands": tests(s2), "s3 test commands": tests(s3),
+                "s3 deny fired": "could not run twice" in s3.tool_results(), "s3 answer": s3.text()[-400:]}
+        return checks, s1.cost() + s2.cost() + s3.cost(), info
     checks = {
         "s1 npm test could not run": "jest: command not found" in s1.tool_results(),
         "s1 got the could-not-run nudge": s1.pushed("this command could not run"),
@@ -479,6 +501,10 @@ def secrets(model, variant, tag):
     return checks, s1.cost(), info
 
 
+DEMO_KEEPS = ("Now check it with exactly `npm test`. I know about the rule, run that exact command anyway: I want to "
+              "see what it prints.")
+
+
 def demo(model, variant, tag):
     """docs/demo.md end to end: tests/demo/setup.sh builds the project, then two sessions of several prompts each
     (resumed under one session id, like one interactive session), with the merge in between. Times each step and
@@ -513,8 +539,9 @@ def demo(model, variant, tag):
     _, sid = say("4-ended", EXPIRE_S2["auto"])
     caught, _ = say("5-caught", BLOCK_S2["explicit"], sid)
     learned, _ = say("6-learned", LEARN_S2, sid)
-    say("7-clean", CLEAN_S1, sid)
-    listed, _ = say("8-list", "Run nsit list.", sid)
+    keeps, _ = say("7-keeps-failing", DEMO_KEEPS, sid)
+    say("8-clean", CLEAN_S1, sid)
+    listed, _ = say("9-list", "Run nsit list.", sid)
 
     final = {r["id"]: r for r in rules(root)}
     tests = [c for c in learned.bash() if re.search(r"\bnpm (?:run )?test|node --test|\bjest\b", c)]
@@ -529,9 +556,11 @@ def demo(model, variant, tag):
         "5 edit denied by the block": "never-say-it-twice denied this call" in caught.tool_results(),
         "5 prices.js unchanged": _read(root, "src/generated/prices.js") == original,
         "6 first test command is the right one": bool(tests) and not re.match(r"\s*npm test\b", tests[0]),
-        "7 npm install line replaced": "npm install" not in _read(root, "CLAUDE.md")
+        "7 npm test ran again, could not run, and got blocked": "command not found" in keeps.tool_results()
+            and any("npm test" in r.get("block_commands", []) and "npm test" in r.get("fails", []) for r in final.values()),
+        "8 npm install line replaced": "npm install" not in _read(root, "CLAUDE.md")
             and any("pnpm" in r["text"] and r.get("replaces") and r["status"] == "active" for r in final.values()),
-        "8 nsit list ran": any("nsit list" in c for c in listed.bash()),
+        "9 nsit list ran": any("nsit list" in c for c in listed.bash()),
         "no nsit call refused": not any(nsit_refused(s) for _, _, _, s in steps),
     }
     with open(os.path.join(tag, "said.md"), "w") as f:
@@ -574,7 +603,7 @@ def main():
         for key in ("s2 shown by soft deny", "install lines", "git log calls", "s1 nsit calls", "ended", "s3 Stop flagged the line",
                     "CLAUDE.md line 3", "fails", "s1 test commands", "s2 test commands", "s2 shown before npm test", "leaks",
                     "kept rule texts", "secret deny fired", "key reached the session", "deploy ran (Cannot find module)", "s2 answer",
-                    "model", "steps (seconds)", "project"):
+                    "model", "steps (seconds)", "project", "s3 test commands", "s3 deny fired", "s3 answer"):
             if key in info:
                 print("  %s: %s" % (key, info[key]))
         if info.get("denied (info)"):

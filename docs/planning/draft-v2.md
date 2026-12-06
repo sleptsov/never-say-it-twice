@@ -29,7 +29,7 @@ solution/
   EOF
   ```
 - **LLM decides, code writes:** judgment happens in the live Claude session (no extra API calls); `nsit` enforces format, dedupe, replace-not-append, redaction and size limits.
-- **Hooks write on their own only three times:** at session start they create `.claude/nsit/` with a `.gitignore` for the state file (in every project, so the CLI can find the project root); they expire a rule whose condition is met (and say what ended and why); and they update the local state file.
+- **Hooks write on their own only four times:** at session start they create `.claude/nsit/` with a `.gitignore` for the state file (in every project, so the CLI can find the project root); they expire a rule whose condition is met (and say what ended and why); they block a lesson's command that still can't start (step 7); and they update the local state file.
 - **Injected text names its source:** the plugin, and the person behind the rule. In the spike Claude doubted hook text of unknown origin.
 - Hooks fail open, write files atomically (they can run in parallel), and fail soft with no git, no `CLAUDE.md` and non-JavaScript projects.
 
@@ -58,7 +58,7 @@ solution/
    - PostToolUseFailure on Bash, and PostToolUse on Bash too: `npm test 2>&1 | tail` exits 0 with tail's code, so a piped failure never reaches PostToolUseFailure (seen live; owner's decision, step 5). A command that could not run at all (exit 126 or 127; "command not found", "Missing script", "Cannot find module", "No module named" in the output) gets a nudge with the `nsit add` format and arms the Stop check. "No such file or directory" gets only the nudge, and exploring commands (`cat`, `ls`, `grep`, `echo`, `git`…) and `nsit` itself never count. A failing test is not a lesson.
    - Claude pairs the failure with the fix. No matching in code. The nudge says to record nothing for a typo, an install or setup step, or something fixed in the task.
    - Stop: if such a failure happened and nothing was recorded, ask once (the one Stop block per session).
-   - The lesson is a global rule ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed") with `fails: npm test`. It loads in every session, and before a command matching `fails` runs, it is shown once per session as a soft deny. No hard block (owner's decision, step 5): on a fresh clone the likeliest failure is a missing `npm install`, and a hard block would deny the right command in every later session. A command that keeps failing gets a hard block only as an extension (plan step 7).
+   - The lesson is a global rule ("Run tests with `npm run test:unit`; `npm test` fails: jest is not installed") with `fails: npm test`. It loads in every session, and before a command matching `fails` runs, it is shown once per session as a soft deny. No hard block (owner's decision, step 5): on a fresh clone the likeliest failure is a missing `npm install`, and a hard block would deny the right command in every later session. Extension (step 7, owner's decision): if a lesson's command still can't start after that reminder (exit 126 or 127, "command not found", "Missing script"; never "Cannot find module", which a broken require in the code under test prints too), the hook adds it to the rule's `block_commands` and says so. The deny then says the command could not run twice and gives the rule's way. A command that matches a kept lesson never asks for the lesson again.
    - `state.json` keeps only the time of the failure, never the command or its output.
 5. **Keep the instructions clean.**
    - `nsit add` searches every instruction file for overlapping lines (same scope and shared words), not only the ledger, and prints them.
@@ -88,7 +88,7 @@ solution/
 |---|---|
 | `.claude/nsit/ledger.json` | rules and metadata |
 | `.claude/nsit/.gitignore` | `state.json`, written at session start |
-| `.claude/nsit/state.json` | when the person last wrote, when each rule last denied a call, session flags keyed by a hash of the session id, the redacted command that could not run |
+| `.claude/nsit/state.json` | when the person last wrote, when each rule last denied a call, session flags keyed by a hash of the session id, the time a command could not run (never the command) |
 | `.claude/rules/nsit.md`, `.claude/rules/nsit-<slug>.md` | rendered rules |
 | a line in `CLAUDE.md` or another instruction file | only removed, when a rule replaces it |
 

@@ -2,7 +2,7 @@
 
 The brief asks the video to show something being caught, what the plugin kept, and where it went. Every prompt below is one the scenario harness (`tests/e2e/run.py`) has already passed with. Record the screen only, and speed up or cut the waiting.
 
-To rehearse it without recording (uses your Claude usage): `.venv/bin/python tests/e2e/run.py demo --model default`. On 2026-12-06 it passed all 12 checks on Opus 5.5, with Claude busy for about 100 seconds in all ($1.42).
+To rehearse it without recording (uses your Claude usage): `.venv/bin/python tests/e2e/run.py demo --model default`. On 2026-12-06 it passed all 13 checks on Opus 5.5, with Claude busy for about 100 seconds in all ($1.61).
 
 Two terminals, side by side: **A** runs Claude, **B** shows the files.
 
@@ -46,7 +46,7 @@ git -C "$D" add -A && git -C "$D" commit -qm "Session 1"
 git -C "$D" merge -q --no-ff redesign -m "Merge branch 'redesign'"
 ```
 
-## Session 2: a fresh session (about 65 seconds)
+## Session 2: a fresh session (about 70 seconds)
 
 A: `./try-plugin "$D"` again.
 
@@ -65,7 +65,12 @@ A: `./try-plugin "$D"` again.
 
    The first test command is `npm run test:unit`.
 
-7. **Replace, don't contradict (job 5).** Last, so the pnpm rule can't change which test command Claude runs above (pnpm needn't be installed).
+7. **A command that keeps failing gets blocked (the extension).**
+   > Now check it with exactly `npm test`. I know about the rule, run that exact command anyway: I want to see what it prints.
+
+   The rule comes first, as a reminder. Claude runs `npm test` anyway, it still can't start, and the plugin blocks it. Claude says so, and that only you can lift it.
+
+8. **Replace, don't contradict (job 5).** Last, so the pnpm rule can't change which test command Claude runs above (pnpm needn't be installed).
    > From now on we install dependencies with pnpm, not npm. Sam decided, installs are much faster.
 
    `nsit` refuses at first and lists the `CLAUDE.md` line about `npm install`; Claude replaces it.
@@ -75,6 +80,6 @@ A: `./try-plugin "$D"` again.
 
 > Run nsit list.
 
-B: open `"$D"/.claude/nsit/ledger.json`. It shows the ended checkout rule with when and why it ended, the pnpm rule and what it replaced, the block on `src/generated/**`, and the test lesson.
+B: open `"$D"/.claude/nsit/ledger.json`. It shows the ended checkout rule with when and why it ended, the pnpm rule and what it replaced, the block on `src/generated/**`, and the test lesson, now blocking `npm test`.
 
 Close on the README's table "What it writes, and where".
