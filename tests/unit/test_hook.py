@@ -735,3 +735,68 @@ def test_stop_skips_the_stale_check_when_session_start_ran_out_of_time(project, 
     state = json.loads((project / ".claude" / "nsit" / "state.json").read_text())
     assert any(v.get("stale_partial") for v in state["sessions"].values())
     assert stop(project, "b1") is None
+
+
+# --- step 7: a command that keeps failing is blocked, with the rule's way instead -------------
+
+LESSON = ("text: Run tests with `npm run test:unit`; `npm test` fails: jest is not installed\n"
+          "why: jest is not a dependency\nfails: npm test\n")
+NOT_FOUND = "Exit code 127\n\n> sample-app@0.1.0 test\n> jest\n\nsh: jest: command not found"
+
+
+def lesson(project):
+    start(project, "k1")
+    assert "Recorded r1" in nsit(project, LESSON)
+
+
+def test_a_lesson_command_that_still_cannot_start_is_blocked_with_the_rule(project):
+    lesson(project)
+    text = failed(project, "npm test", NOT_FOUND, sid="k2")
+    assert "blocks it" in text and "test:unit" in text and "fails: <the command" not in text  # no second lesson asked for
+    assert status(project)["block_commands"] == ["npm test"] and status(project)["status"] == "active"
+    assert "blocked: running npm test" in (project / ".claude" / "rules" / "nsit.md").read_text()
+    reason = denied(tool(project, "Bash", sid="k3", command="npm test 2>&1 | tail -5"))
+    assert "could not run twice" in reason and "test:unit" in reason
+    assert "corrected you" not in reason and "not a block" not in reason
+    assert denied(tool(project, "Bash", sid="k3", command="npm test"))         # every time, not once per session
+    assert tool(project, "Bash", sid="k3", command="npm run test:unit") is None
+    assert stop(project, "k2") is None                                            # the lesson exists: nothing to ask
+    assert "person asked" not in start(project, "k4") and "running npm test" in start(project, "k4")
+
+
+def test_a_piped_lesson_command_that_still_cannot_start_is_blocked_too(project):
+    lesson(project)
+    assert "blocks it" in succeeded(project, "npm test 2>&1 | tail -30", "> jest\nsh: jest: command not found", sid="k2")
+    assert denied(tool(project, "Bash", sid="k3", command="npm test"))
+
+
+@pytest.mark.parametrize("command,error", [
+    ("npm test", "Exit code 1\nError: Cannot find module './cart'"),   # the code under test is broken, not the command
+    ("npm test", "Exit code 1\n  1 failing\n  AssertionError: expected 12"),
+    ("npm run lint", 'Exit code 1\nnpm ERR! Missing script: "lint"'),  # no lesson for this command
+])
+def test_only_a_lesson_command_that_cannot_start_is_blocked(project, command, error):
+    lesson(project)
+    failed(project, command, error, sid="k2")
+    assert status(project)["block_commands"] == []
+    assert "not a block" in denied(tool(project, "Bash", sid="k2", command="npm test"))  # still just the reminder
+
+
+def test_a_lesson_command_failing_again_never_asks_for_the_lesson_again(project):
+    lesson(project)
+    assert failed(project, "npm test", "Exit code 1\nError: Cannot find module './cart'", sid="k2") == ""
+    assert stop(project, "k2") is None
+
+
+def test_an_ended_lesson_or_one_already_blocked_is_left_alone(project):
+    lesson(project)
+    failed(project, "npm test", NOT_FOUND, sid="k2")
+    assert failed(project, "npm test", NOT_FOUND, sid="k2") == ""
+    assert status(project)["block_commands"] == ["npm test"]
+    other = project / "other"
+    other.mkdir()
+    lesson(other)
+    prompt(other, "Forget that rule, it's not needed any more.", sid="k2")
+    assert "Ended r1" in nsit(other, "rule: r1\nbecause: not needed any more\n", "expire")
+    assert "could not run" in failed(other, "npm test", NOT_FOUND, sid="k2")      # the ordinary nudge
+    assert status(other)["block_commands"] == []

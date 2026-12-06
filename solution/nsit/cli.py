@@ -40,7 +40,7 @@ Record a rule:
 To change a rule, record the new version with replaces: <its id>.
 
 When a command could not run and a different one does the job, record the lesson with one more line:
-fails: <the command that could not run, such as: npm test; this rule is then shown once per session before it runs>
+fails: <the command that could not run, such as: npm test; this rule is then shown once per session before it runs, and if the command still can't run after that, the plugin blocks it>
 
 When the person says a rule was broken again, block what breaks it (commands, paths, or both):
 %s
@@ -344,7 +344,8 @@ def cmd_add(root, raw, out):
     else:
         out.write("It loads at the start of every session.\n")
     if fails:
-        out.write("Before a command matching %s runs, it is shown once per session.\n" % ", ".join(fails))
+        out.write("Before a command matching %s runs, it is shown once per session. If that command still can't run "
+                  "after that, the plugin blocks it.\n" % ", ".join(fails))
     if check:
         out.write("It ends by itself when %s is true (checked at session start and when the person writes).\n" % check)
     elif rule["until"]:

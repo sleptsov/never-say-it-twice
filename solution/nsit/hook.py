@@ -54,6 +54,8 @@ EXCEPTION = re.compile(r"\b(?:exception|this once|just once|one[- ]time|only thi
 # In the output of a call that "succeeded" too: `npm test 2>&1 | tail` exits 0 with tail's code (seen live).
 CANNOT_RUN_OUTPUT = re.compile(r"command not found|Missing script|Cannot find module|No module named", re.I)
 CANNOT_RUN = re.compile(r"\AExit code 12[67]\b|" + CANNOT_RUN_OUTPUT.pattern, re.I | re.M)
+# The command itself could not start (not the code it runs): with a lesson already kept for it, it gets blocked.
+CANNOT_START = re.compile(r"\AExit code 12[67]\b|command not found|Missing script", re.I | re.M)
 MAYBE_MISSING = re.compile(r"No such file or directory|ENOENT", re.I)  # often just exploring: a nudge, never a Stop
 EXPLORING = {"cat", "ls", "grep", "rg", "head", "tail", "test", "[", "find", "cd", "stat", "file", "wc", "less", "tree",
              "echo", "printf", "git"}
@@ -87,6 +89,10 @@ BLOCK_TEXT = ("%s denied this call: it breaks a rule the person has already corr
               "Do it the way the rule says instead. Don't try the same thing another way, and don't offer to lift the "
               "block or change the rule. Tell the person in one line what was denied and why.")
 
+FAILS_BLOCK_TEXT = ("%s denied this command: it could not run twice in this project, so it is blocked:\n%s\n"
+                    "Do it the way the rule says instead. Don't try the same thing another way, and don't offer to "
+                    "lift the block or change the rule. Tell the person in one line what was denied and why.")
+
 STOP_TEXT = ("%s: earlier in this session the person said something that may be a lasting rule or decision, and "
              "nothing was recorded. If it should still hold in a later session, record it now with `nsit add`, "
              "with `nsit enforce` if they said a rule was broken again, or end a rule with `nsit expire` if they "
@@ -118,9 +124,14 @@ FAIL_TEXT = ("%s: this command could not run. If the same command still fails an
              "nsit add <<'EOF'\n"
              "text: <what works, and what fails, such as: Run tests with `npm run test:unit`; `npm test` fails: jest is not installed>\n"
              "why: <why it fails, in your own words; never paste the output>\n"
-             "fails: <the command that could not run, such as: npm test; the rule is then shown before it runs>\n"
+             "fails: <the command that could not run, such as: npm test; the rule is then shown before it runs, and the command is blocked if it can't run again>\n"
              "EOF\n"
              "Record nothing for a typo, an install or setup step, or something you fixed in this task.")
+
+KEEPS_FAILING_TEXT = ("%s: this command could not run again, though a kept rule says what works instead. So that "
+                      "it isn't tried again, the plugin now blocks it in this project (it changed .claude/nsit/ledger.json "
+                      "and .claude/rules/: expected changes, not the person's):\n%s\n"
+                      "Do it the rule's way. Only the person can lift the block, by asking to change or end the rule.")
 
 FAIL_STOP_TEXT = ("%s: a command could not run in this session, and nothing was recorded. If a different command did the "
                   "job, record the lesson now with `nsit add` (text: what works and what fails, why, and fails: the "
@@ -202,7 +213,7 @@ def scopes_note(data):
         note += "\nRules shown only before these commands run exist for: %s." % ", ".join(commands)
     blocks = [ledger.blocked(r) for r in active if ledger.blocked(r)]
     if blocks:
-        note += "\nDenied, because the person asked for it after a rule was broken: %s." % "; ".join(blocks)
+        note += "\nDenied, because a rule was broken again or a command could not run twice: %s." % "; ".join(blocks)
     return note
 
 
@@ -358,8 +369,9 @@ def handle(event, payload, root):
         elif broken:
             for r in broken:
                 state.setdefault("blocked", {})[r["id"]] = time.time()
+            why = FAILS_BLOCK_TEXT if command and all(checks.command_matches(r["fails"], command) for r in broken) else BLOCK_TEXT
             answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
-                                             "permissionDecisionReason": BLOCK_TEXT % (
+                                             "permissionDecisionReason": why % (
                                                  PLUGIN, "\n".join(ledger.rule_line(r) for r in broken))}}
         elif tool in ("Write", "Edit", "MultiEdit") and rel and INSTRUCTION_FILE.search(rel) and adds_secret(root, rel, tool, args):
             answer = {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
@@ -383,8 +395,19 @@ def handle(event, payload, root):
             out = "%s\n%s" % (out.get("stdout", ""), out.get("stderr", "")) if isinstance(out, dict) else str(out)
             strong, weak = CANNOT_RUN_OUTPUT.search(out), None
         else:
-            strong, weak = CANNOT_RUN.search(payload.get("error", "")), MAYBE_MISSING.search(payload.get("error", ""))
-        if first not in EXPLORING and first != "nsit" and (strong or weak):
+            out = payload.get("error", "")
+            strong, weak = CANNOT_RUN.search(out), MAYBE_MISSING.search(out)
+        lessons = [r for r in rules if checks.command_matches(r["fails"], command)]
+        if first in EXPLORING or first == "nsit" or not (strong or weak):
+            pass
+        elif lessons:  # the lesson is kept already: never ask for it again; block the command if it still can't start
+            new = [r for r in lessons if not checks.command_matches(r["block_commands"], command)]
+            if new and CANNOT_START.search(out):
+                for r in new:
+                    r["block_commands"] += [c for c in r["fails"] if checks.command_matches([c], command)]
+                ledger.save(root, data)
+                answer = context(event, KEEPS_FAILING_TEXT % (PLUGIN, "\n".join(ledger.rule_line(r) for r in new)))
+        else:
             if strong:
                 s["failed_at"] = time.time()  # only the time: never the command or its output
             answer = context(event, FAIL_TEXT % PLUGIN)
