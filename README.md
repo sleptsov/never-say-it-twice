@@ -111,7 +111,7 @@ solution/            the plugin
   nsit/              redact, ledger (with rendering), checks (conditions, stale anchors, matching), hook, cli
 tests/               unit tests, the scenario harness and the fixture app (not shipped)
 docs/planning/       design, plan and the decisions behind them
-docs/demo.md         the demo script
+docs/demo.md         the demo script (tests/demo/setup.sh builds its project)
 .worklog/            the work log Claude kept while building it
 ```
 

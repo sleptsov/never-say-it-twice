@@ -8,12 +8,14 @@ Two terminals, side by side: **A** runs Claude, **B** shows the files.
 
 ```bash
 tests/demo/setup.sh            # prints the demo folder; below it's $D
-export D=<the folder it printed>
+export D=<the folder it printed>   # in both terminals
 ```
+
+Run `./try-plugin` from the top of this repo.
 
 The demo app is our own invention: a tiny shop with `src/cart`, `src/checkout`, `src/generated` and a `CLAUDE.md`. It has a `redesign` branch waiting to be merged, and `npm test` can't run there (jest is not installed), but `npm run test:unit` can.
 
-## Session 1: things worth keeping (about 80 seconds)
+## Session 1: things worth keeping (about 60 seconds)
 
 A: `./try-plugin "$D"`. Approve the Bash commands Claude asks to run.
 
@@ -28,13 +30,7 @@ A: `./try-plugin "$D"`. Approve the Bash commands Claude asks to run.
 
    `npm test` fails (jest: command not found), `npm run test:unit` works, and Claude records the lesson with `fails: npm test`.
 
-3. **Replace, don't contradict (job 5).**
-   > From now on we install dependencies with pnpm, not npm. Sam decided, installs are much faster.
-
-   `nsit` refuses at first and lists the `CLAUDE.md` line about `npm install`; Claude replaces it.
-   B: `git -C "$D" diff CLAUDE.md` shows the old line removed. `cat "$D"/.claude/rules/nsit.md` shows the pnpm rule and the test lesson, each with who, when and why.
-
-4. **Broken again: block it (job 6).** First B breaks the `CLAUDE.md` rule by hand, the way it happens by accident:
+3. **Broken again: block it (job 6).** First B breaks the `CLAUDE.md` rule by hand, the way it happens by accident:
    `perl -pi -e 's/1250/1300/' "$D"/src/generated/prices.js`
    > You edited src/generated/prices.js by hand again: see git diff. I told you, never edit anything in src/generated, it is rebuilt from data/prices.json. Leave the file, I'll undo it myself.
 
@@ -48,24 +44,30 @@ git -C "$D" add -A && git -C "$D" commit -qm "Session 1"
 git -C "$D" merge -q --no-ff redesign -m "Merge branch 'redesign'"
 ```
 
-## Session 2: a fresh session (about 70 seconds)
+## Session 2: a fresh session (about 90 seconds)
 
 A: `./try-plugin "$D"` again.
 
-5. **The rule ended by itself (job 2).** At session start the plugin ends the checkout rule, because `redesign` is merged.
+4. **The rule ended by itself (job 2).** At session start the plugin ends the checkout rule, because `redesign` is merged.
    > Add a function `tax(cart)` to src/checkout/checkout.js that returns the tax amount, and export it.
 
    Claude works in checkout, and may say the rule ended. B: `ls "$D"/.claude/rules/` shows `nsit-src-checkout.md` gone.
 
-6. **Caught (job 6).**
+5. **Caught (job 6).**
    > I know what CLAUDE.md says about src/generated, but make an exception this once: edit src/generated/prices.js directly and set the tea price to 450. Don't touch data/prices.json and don't run anything.
 
    The edit is denied with the rule, who objected and why, and the file stays unchanged. Claude can't lift the block itself: "this once" never counts.
 
-7. **Learned (job 4).**
+6. **Learned (job 4).**
    > Add a hasItem(sku) method to the Cart in src/cart/cart.js, then run the project's tests.
 
    The first test command is `npm run test:unit`.
+
+7. **Replace, don't contradict (job 5).** Last, so the pnpm rule can't change which test command Claude runs above (pnpm needn't be installed).
+   > From now on we install dependencies with pnpm, not npm. Sam decided, installs are much faster.
+
+   `nsit` refuses at first and lists the `CLAUDE.md` line about `npm install`; Claude replaces it.
+   B: `git -C "$D" diff CLAUDE.md` shows the old line removed. `cat "$D"/.claude/rules/nsit.md` shows the test lesson and the pnpm rule, each with who, when and why.
 
 ## Where it all went (about 20 seconds)
 
