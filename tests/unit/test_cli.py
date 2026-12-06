@@ -200,6 +200,14 @@ def test_replacing_a_claude_md_line_removes_exactly_that_line(project):
     assert "pnpm" in (project / ".claude" / "rules" / "nsit.md").read_text()
 
 
+def test_replacing_a_line_keeps_the_files_windows_line_endings(project):
+    (project / "CLAUDE.md").write_bytes(b"# app\r\n\r\n- Install dependencies with `npm install`.\r\n- Keep functions small.\r\n")
+    code, out = nsit(project, ["add"], "text: Install dependencies with pnpm, not npm\nwhy: faster installs\nreplaces: %s\n" % ref(project, 3))
+    assert code == 0, out
+    assert (project / "CLAUDE.md").read_bytes() == b"# app\r\n\r\n- Keep functions small.\r\n"
+    assert "Removed CLAUDE.md:3: - Install dependencies with `npm install`.\n" in out
+
+
 def test_replacing_a_claude_md_line_says_not_to_write_it_back(project):
     write_claude_md(project)
     code, out = nsit(project, ["add"], "text: Install dependencies with pnpm\nwhy: faster\nreplaces: %s\n" % ref(project, 5))

@@ -148,14 +148,14 @@ def remove_lines(path, numbers):
     Not redacted: the result is the old file minus lines, so it cannot gain a secret, and rewriting the
     person's other lines would be a change nobody proposed. Returns the removed lines.
     """
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", newline="") as f:  # newline="": keep \r\n line endings as they are
         lines = f.read().splitlines(True)
-    removed = [lines[n - 1].rstrip("\n") for n in sorted(numbers)]
+    removed = [lines[n - 1].rstrip("\r\n") for n in sorted(numbers)]
     keep = [line for i, line in enumerate(lines, 1) if i not in set(numbers)]
     folder = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write("".join(keep))
         os.replace(tmp, path)
     except BaseException:
