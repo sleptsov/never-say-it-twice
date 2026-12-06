@@ -104,15 +104,18 @@ def _parse_env(path):
         if value.lower() in ("true", "false", "yes", "no", "null", "none"):
             continue
         if len(value) >= 6 or (len(value) >= 4 and secret_name):
-            values.add(value)
+            values.add((value, bool(secret_name)))
     return values
 
 
 def env_values(root, depth=3):
-    """Every value in the project's .env files, read in memory only, so it can never be written."""
-    values = set()
+    """Every value in the project's .env files, read in memory only, so it can never be written. A value that only
+    names a file or folder of the project (DB_NAME=checkout) is left out unless its key names a secret: the project
+    shows that name already, and redacting it would break a rule's paths: src/checkout/**."""
+    values, names = set(), set()
     root = os.path.abspath(root)
     for here, dirs, files in os.walk(root):
+        names.update(dirs, files)
         rel = os.path.relpath(here, root)
         if rel != "." and rel.count(os.sep) + 1 >= depth:
             dirs[:] = []
@@ -120,7 +123,7 @@ def env_values(root, depth=3):
         for f in files:
             if f.startswith(".env") and not f.endswith(_ENV_TEMPLATES):
                 values |= _parse_env(os.path.join(here, f))
-    return values
+    return {v for v, secret in values if secret or v not in names}
 
 
 def safe_write(path, text, root):

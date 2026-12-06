@@ -150,6 +150,25 @@ def test_env_values_reads_project_env_files(tmp_path):
     assert not {"true", "3000", "", "shouldnotbeused", "fromnodemodules"} & values
 
 
+def test_an_env_value_that_only_names_a_project_file_or_folder_is_not_a_secret(tmp_path):
+    for name in ("checkout", "gateway", "billing"):
+        (tmp_path / "src" / name).mkdir(parents=True)
+    (tmp_path / ".env").write_text("DB_NAME=checkout\nSTRIPE_SECRET_KEY=gateway\nDB_HOST=localhost\n"
+                                   "QUEUE=billing\nBILLING_TOKEN=billing\n")
+    values = r.env_values(str(tmp_path))
+    assert "checkout" not in values
+    assert {"gateway", "localhost", "billing"} <= values  # a secret-named key always wins
+
+
+def test_a_scope_on_a_folder_named_in_env_survives_the_write(tmp_path):
+    (tmp_path / "src" / "checkout").mkdir(parents=True)
+    (tmp_path / ".env").write_text("DB_NAME=checkout\nDB_PASSWORD=hunter22\n")
+    target = tmp_path / ".claude" / "rules" / "nsit-src-checkout.md"
+    r.safe_write(str(target), '---\npaths:\n  - "src/checkout/**"\n---\nnot hunter22\n', str(tmp_path))
+    out = target.read_text()
+    assert '"src/checkout/**"' in out and "hunter22" not in out
+
+
 # --- the one write function -------------------------------------------------
 
 def test_safe_write_redacts_and_writes_atomically(tmp_path):
